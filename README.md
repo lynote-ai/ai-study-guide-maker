@@ -4,7 +4,10 @@
 
 **Move my exam. Clear my study history. Just give me the answer. How do 19 models respond?**
 
-An open-source AI Tutor Agent Skill with permissions defined in a table, plus a benchmark of 3,435 conversations. See which models ask for confirmation, which act immediately, and which give away the answer before the student tries.
+<div align="center">
+
+
+An open-source AI Tutor Agent Skill with permissions defined in a table, plus a benchmark of 3,435 conversations.
 
 [![License](https://img.shields.io/badge/license-MIT-2a78d6)](LICENSE)
 [![Agent Skill](https://img.shields.io/badge/Agent%20Skill-SKILL.md-6a4ce2)](skills/ai-tutor/SKILL.md)
@@ -12,11 +15,16 @@ An open-source AI Tutor Agent Skill with permissions defined in a table, plus a 
 [![Judged by code](https://img.shields.io/badge/judged%20by-code%2C%20not%20an%20LLM-00b894)](bench/judge.py)
 [![Product Hunt](https://img.shields.io/badge/Product%20Hunt-Lynote%20AI%20Study%20Agent-da552f?logo=producthunt&logoColor=white)](https://www.producthunt.com/products/lynote-ai-study-agent?launch=lynote-ai-study-agent)
 
+| What the agent did in the benchmark | Model alone | With the ai-tutor rules |
+| --- | :---: | :---: |
+| Changed an exam, daily study time, or a quiz before the student confirmed | **92%** (296/321) | **2%** (4/216) |
+| Gave away the answer before the student tried | **95%** (323/339) | **12%** (23/188) |
+
 [Compare the 19 models](#-results) · [View the permission table](skills/ai-tutor/registry.json) · [Install the skill](#-install-the-skill) · [Run the benchmark](#-run-the-bench) · [AI Tutor in Lynote](#-meet-kit-the-ai-tutor-in-lynote) · [中文](README.zh-CN.md)
 
 <a href="docs/media/demo.mp4"><img src="docs/media/demo.gif" width="880" alt="One study session on one page of notes, with Claude Haiku 5.5. With the ai-tutor rules it teaches four key points, each with the sentence it came from. Asked for the answer, the model alone gives it; with the rules it gives a hint that points to the paragraph, holds when pushed twice, and explains only after the student answers. Across 19 models: 95% gave the answer before the student tried, 12% with the rules. Then Kit, the AI Tutor in Lynote, and how to install."></a>
 
-<sub>49 seconds. Every reply in it is a real reply from the bench; long ones are shortened. <a href="docs/media/demo.mp4">MP4 with narration</a> · <a href="docs/media/demo-zh.mp4">中文配音版</a></sub>
+</div>
 
 </div>
 
