@@ -2,7 +2,7 @@
 
 Issues and pull requests are welcome for the open edition: parsers, deployment, the study UI, docs, and the sample course.
 
-The hosted product on [Lynote](https://lynote.ai/learning-path) keeps accounts, billing, and the production prompts. Those do not belong in this repository.
+The hosted product on [Lynote](https://lynote.ai/ai-study-guide-maker) keeps accounts, billing, and the production prompts. Those do not belong in this repository.
 
 ## Before you open a pull request
 

@@ -34,7 +34,7 @@ export function Study() {
   }, [courseId]);
 
   useEffect(() => {
-    void reload().catch((err: unknown) => setLoadError(err instanceof Error ? err.message : "Could not load this path."));
+    void reload().catch((err: unknown) => setLoadError(err instanceof Error ? err.message : "Could not load this study guide."));
     void api<{ llm_configured: boolean }>("/api/health").then((health) => setConfigured(health.llm_configured)).catch(() => setConfigured(false));
   }, [reload]);
 
@@ -83,16 +83,16 @@ export function Study() {
     return (
       <div className="page">
         <p className="banner error">{loadError}</p>
-        <Link to="/">Back to the shelf</Link>
+        <Link to="/">Back to study guides</Link>
       </div>
     );
   }
-  if (!course) return <div className="page"><p className="muted">Loading the path…</p></div>;
+  if (!course) return <div className="page"><p className="muted">Loading your study guide…</p></div>;
 
   return (
     <div className="page study-page">
       <div className="study-top">
-        <Link className="text-link" to="/">Shelf</Link>
+        <Link className="text-link" to="/">Study guides</Link>
         <div>
           <h1>{course.title}</h1>
           <p>{course.overview || course.goal}</p>
@@ -104,8 +104,8 @@ export function Study() {
       {course.warning && <p className="banner">{course.warning}</p>}
       {course.sample && (
         <p className="banner">
-          Sample path, no model key required. Generate from your own files after setting <code>LLM_API_KEY</code>,
-          or study this subject on <a href={PRODUCT_URL}>Lynote</a>.
+          This sample guide uses three notes on memory. To make your own guide, set <code>LLM_API_KEY</code>{" "}
+          or <a href={PRODUCT_URL}>try Lynote online</a>.
         </p>
       )}
 
@@ -114,7 +114,7 @@ export function Study() {
       ) : (
         <div className="workspace">
           <aside className="path">
-            <h2>Path</h2>
+            <h2>Chapters</h2>
             <ol>
               {course.chapters.map((item) => (
                 <li key={item.id}>
@@ -183,7 +183,7 @@ export function Study() {
           ) : (
             <section className="panel">
               <h2>This chapter is still locked</h2>
-              <p>Finish the quiz on the previous chapter. The path stays in order.</p>
+              <p>Finish the previous chapter’s quiz to unlock this chapter.</p>
             </section>
           )}
         </div>
@@ -197,7 +197,7 @@ function Progress({ course, onRetry }: { course: Course; onRetry: () => void }) 
   const active = STAGES.findIndex(([id]) => id === course.stage);
   return (
     <section className="panel progress-panel">
-      <h2>{course.status === "failed" ? "Generation stopped" : "Building your learning path"}</h2>
+      <h2>{course.status === "failed" ? "Generation stopped" : "Building your study guide"}</h2>
       <p>{course.message}</p>
       <div className="bar" aria-valuenow={course.progress} aria-valuemin={0} aria-valuemax={100}>
         <span style={{ width: `${course.progress}%` }} />
@@ -241,7 +241,7 @@ function ChapterView(props: {
   const visible = pendingIndex === -1 ? chapter.questions : chapter.questions.slice(0, pendingIndex + 1);
   return (
     <section className="reader">
-      <div className="tabs" role="tablist">
+      <div className="tabs" role="tablist" aria-label="Chapter activities">
         {(["learn", "review", "check"] as const).map((id) => (
           <button key={id} role="tab" aria-selected={props.tab === id} className={props.tab === id ? "on" : ""} onClick={() => props.setTab(id)}>
             {id === "learn" ? "Learn" : id === "review" ? "Review" : "Quick check"}
@@ -359,8 +359,8 @@ function ChapterView(props: {
           </>
         ) : (
           <p>
-            Set <code>LLM_API_KEY</code> to ask here. Kit on the hosted workspace answers from your materials at{" "}
-            <a href={PRODUCT_URL}>lynote.ai/learning-path</a>.
+            Set <code>LLM_API_KEY</code> to ask questions here, or{" "}
+            <a href={PRODUCT_URL}>use Kit with your materials on Lynote</a>.
           </p>
         )}
       </form>

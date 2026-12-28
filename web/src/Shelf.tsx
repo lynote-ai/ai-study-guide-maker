@@ -56,18 +56,18 @@ export function Shelf() {
   return (
     <div className="page">
       <section className="hero">
-        <p className="eyebrow">AI Learning Path Generator</p>
-        <h1>Build a chapter path from your own materials.</h1>
+        <p className="eyebrow">AI Study Guide Maker</p>
+        <h1>Turn your notes into a study guide.</h1>
         <p className="lede">
-          Add notes, slides, or a link. This open edition turns them into ordered chapters, explanations that
-          quote the source, and a short quiz. The hosted workspace lives on{" "}
-          <a href={PRODUCT_URL}>lynote.ai/learning-path</a>.
+          Review key concepts by chapter, check the original passages, and test yourself with practice
+          questions. Prefer to work online?{" "}
+          <a href={PRODUCT_URL}>Create a guide on Lynote</a>.
         </p>
       </section>
 
       {!configured && (
         <p className="banner">
-          No model key is configured. The sample path still runs. To generate from your files, set{" "}
+          The sample guide works without a model key. To use your own materials, set{" "}
           <code>LLM_API_KEY</code> in <code>.env</code> and start the server again.
         </p>
       )}
@@ -87,8 +87,8 @@ export function Shelf() {
       >
         <div className="shelf-head">
           <div>
-            <h2>Build your course shelf</h2>
-            <p>Drop the notes, slides, and links for one course. Each becomes a card, then one learning path.</p>
+            <h2>Add your materials</h2>
+            <p>Drop files here or paste a link below. All sources go into one guide.</p>
           </div>
           <div className="row">
             {items.length > 0 && (
@@ -112,8 +112,8 @@ export function Shelf() {
         {items.length === 0 ? (
           <div className="empty">
             <div className="empty-copy">
-              <h3>Add at least one source to start</h3>
-              <p>PDF, Word, PowerPoint, Excel, text, Markdown, HTML, CSV, subtitles, or a public web page.</p>
+              <h3>Choose your files or try a sample</h3>
+              <p>PDFs with selectable text, Word, PowerPoint, Excel, text, Markdown, HTML, CSV, and subtitles.</p>
               <div className="row">
                 <label className="button">
                   Browse files
@@ -131,13 +131,13 @@ export function Shelf() {
                   className="button ghost"
                   disabled={!!busy}
                   onClick={() =>
-                    void run("Opening sample", async () => {
+                    void run("Opening sample guide", async () => {
                       const created = await api<{ id: string }>("/api/courses/sample", { method: "POST" });
                       navigate(`/course/${created.id}`);
                     })
                   }
                 >
-                  Try 3 samples
+                  Open sample guide
                 </button>
               </div>
             </div>
@@ -174,8 +174,8 @@ export function Shelf() {
           }}
         >
           <input
-            aria-label="Paste a link"
-            placeholder="Paste a link"
+            aria-label="Link to a study source"
+            placeholder="Paste a public web or YouTube link"
             value={link}
             onChange={(event) => setLink(event.target.value)}
           />
@@ -190,11 +190,11 @@ export function Shelf() {
             <input
               value={goal}
               maxLength={400}
-              placeholder="Exam revision, a lecture week, a skill you want"
+              placeholder="e.g. Review memory and recall for my psychology exam"
               onChange={(event) => setGoal(event.target.value)}
             />
           </label>
-          <div className="depth" role="group" aria-label="Lesson depth">
+          <div className="depth" role="group" aria-label="Study guide depth">
             <button className={depth === "guided" ? "on" : ""} type="button" onClick={() => setDepth("guided")}>
               Guided
             </button>
@@ -205,7 +205,7 @@ export function Shelf() {
         </div>
 
         <div className="generate-row">
-          <p>{busy || (items.length ? "Ready to arrange a path." : "Add at least one source to start.")}</p>
+          <p>{busy || (items.length ? "Ready to generate your study guide." : "Add at least one source to start.")}</p>
           <button
             className="button"
             disabled={!items.length || !!busy}
@@ -219,32 +219,32 @@ export function Shelf() {
               })
             }
           >
-            Generate Learning Path
+            Generate Study Guide
           </button>
         </div>
       </section>
 
       <section className="steps">
-        <h2>Three steps</h2>
+        <h2>How it works</h2>
         <ol>
           <li>
             <strong>Add materials</strong>
-            <span>Files and public links land on the shelf as source cards.</span>
+            <span>Collect your notes, slides, and readings in one place.</span>
           </li>
           <li>
-            <strong>Generate the path</strong>
-            <span>Concepts have to quote the source before they become a chapter.</span>
+            <strong>Generate your guide</strong>
+            <span>See the original passage behind each key concept.</span>
           </li>
           <li>
-            <strong>Start learning</strong>
-            <span>Read the chapter, check the citation, then take the quiz.</span>
+            <strong>Test yourself</strong>
+            <span>Try a question, ask for a hint, then check the explanation against the source.</span>
           </li>
         </ol>
       </section>
 
       {courses.length > 0 && (
         <section className="history">
-          <h2>Your paths</h2>
+          <h2>Your study guides</h2>
           <ul>
             {courses.map((course) => (
               <li key={course.id}>
@@ -259,8 +259,8 @@ export function Shelf() {
       )}
 
       <footer className="foot">
-        Open edition of the Lynote learning path. Lecture video, image reading, and the shared study workspace
-        are on <a href={PRODUCT_URL}>lynote.ai/learning-path</a>.
+        Have lecture recordings?{" "}
+        <a href={PRODUCT_URL}>Turn them into a study guide on Lynote</a>.
       </footer>
     </div>
   );

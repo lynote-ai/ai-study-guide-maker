@@ -1,6 +1,6 @@
 # Architecture
 
-The open edition is one process you can run with your own model key. Deployment steps are in [deploy.md](deploy.md) ([中文](deploy.zh-CN.md)). It keeps the learning-path loop and leaves accounts, billing, and the hosted workspace on [Lynote](https://lynote.ai/learning-path?utm_source=github&utm_medium=docs&utm_campaign=learning_path_oss).
+The open edition is one process you can run with your own model key. Deployment steps are in [deploy.md](deploy.md) ([中文](deploy.zh-CN.md)). It organizes each study guide as a chapter-by-chapter learning path and leaves accounts, billing, and the hosted workspace on [Lynote](https://lynote.ai/ai-study-guide-maker?utm_source=github&utm_medium=docs&utm_campaign=study_guide_maker_oss).
 
 ```mermaid
 flowchart LR
@@ -40,4 +40,4 @@ flowchart LR
 
 ## What stays on Lynote
 
-The hosted product at [lynote.ai/learning-path](https://lynote.ai/learning-path?utm_source=github&utm_medium=docs&utm_campaign=learning_path_oss) is the full study workspace: accounts, image reading, long-document processing, lecture transcription, and the shared notes around a path. This repository is the chapter path itself, so a reader can deploy it with a key they control.
+The hosted product at [lynote.ai/ai-study-guide-maker](https://lynote.ai/ai-study-guide-maker?utm_source=github&utm_medium=docs&utm_campaign=study_guide_maker_oss) is the full study workspace: accounts, image reading, long-document processing, lecture transcription, and the shared notes for a guide. The open edition builds interactive study guides with a model endpoint you configure.

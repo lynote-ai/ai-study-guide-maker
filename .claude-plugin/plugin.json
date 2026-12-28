@@ -6,8 +6,8 @@
     "name": "Lynote",
     "url": "https://lynote.ai"
   },
-  "homepage": "https://github.com/lynote-ai/ai-tutor",
-  "repository": "https://github.com/lynote-ai/ai-tutor",
+  "homepage": "https://github.com/lynote-ai/ai-study-guide-maker",
+  "repository": "https://github.com/lynote-ai/ai-study-guide-maker",
   "license": "MIT",
   "keywords": ["tutor", "study", "exam-prep", "agent", "permissions", "confirm", "quiz", "flashcards", "skill"]
 }

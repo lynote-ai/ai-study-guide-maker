@@ -6,7 +6,7 @@ Copy `.env.example` to `.env` in the repository root. The server reads that file
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `LLM_API_KEY` | For your own files | Sent only to `LLM_BASE_URL`. Leave it empty to run the sample path. |
+| `LLM_API_KEY` | For your own files | Sent only to `LLM_BASE_URL`. Leave it empty to run the sample guide. |
 | `LLM_BASE_URL` | No | OpenAI-compatible root. The app calls `{LLM_BASE_URL}/chat/completions`. Default `https://api.openai.com/v1`. Do not include `/chat/completions` in this value. |
 | `LLM_MODEL` | No | Chat model for extract, arrange, lessons, and Ask. Default `gpt-4o-mini`. |
 | `LLM_TRANSCRIBE_MODEL` | No | Model for `POST {base}/audio/transcriptions` when you upload audio or video. Default `whisper-1`. |
@@ -16,7 +16,7 @@ The listen port is not an environment variable. Docker Compose publishes contain
 
 ## Endpoints that accept the key
 
-Chat calls go to `{LLM_BASE_URL}/chat/completions`. Gateways that reject JSON mode are retried once without `response_format`. Transcription goes to `{LLM_BASE_URL}/audio/transcriptions`. If that route is missing, upload a `.srt` or `.vtt` file, or open the lecture on [Lynote](https://lynote.ai/learning-path?utm_source=github&utm_medium=docs&utm_campaign=learning_path_oss).
+Chat calls go to `{LLM_BASE_URL}/chat/completions`. Gateways that reject JSON mode are retried once without `response_format`. Transcription goes to `{LLM_BASE_URL}/audio/transcriptions`. If that route is missing, upload a `.srt` or `.vtt` file, or open the lecture on [Lynote](https://lynote.ai/ai-study-guide-maker?utm_source=github&utm_medium=docs&utm_campaign=study_guide_maker_oss).
 
 After editing `.env`, start the process again. A container or uvicorn that is already running keeps the previous environment.
 

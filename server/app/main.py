@@ -37,7 +37,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Lynote Learning Path", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Lynote AI Study Guide Maker", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -142,7 +142,7 @@ def create_course(body: CourseIn) -> dict:
     if body.depth not in {"guided", "overview"}:
         raise HTTPException(400, "Depth is either guided or overview.")
     if not settings().llm_configured:
-        raise HTTPException(400, "Set LLM_API_KEY to generate a path from your own files.")
+        raise HTTPException(400, "Set LLM_API_KEY to generate a study guide from your own files.")
     items = []
     for item_id in body.item_ids:
         row = query_one("SELECT * FROM shelf_item WHERE id = ?", (item_id,))
@@ -181,7 +181,7 @@ def create_sample() -> dict:
         """
         INSERT INTO course
         (id, title, goal, depth, status, stage, message, progress, warning, overview, sample, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'ready', 'ready', 'Sample path ready', 100, '', ?, 1, ?, ?)
+        VALUES (?, ?, ?, ?, 'ready', 'ready', 'Sample guide ready', 100, '', ?, 1, ?, ?)
         """,
         (course_id, body["title"], body["goal"], body["depth"], body["overview"], stamp, stamp),
     )
@@ -226,11 +226,11 @@ def create_sample() -> dict:
 def retry_course(course_id: str) -> dict:
     course = _require_course(course_id)
     if course["sample"]:
-        raise HTTPException(400, "The sample path is already complete.")
+        raise HTTPException(400, "The sample guide is already complete.")
     if course["status"] == "generating":
-        raise HTTPException(400, "This path is still being written.")
+        raise HTTPException(400, "This guide is still being written.")
     if not settings().llm_configured:
-        raise HTTPException(400, "Set LLM_API_KEY to generate a path from your own files.")
+        raise HTTPException(400, "Set LLM_API_KEY to generate a study guide from your own files.")
     execute("DELETE FROM chapter WHERE course_id = ?", (course_id,))
     execute("DELETE FROM chapter_state WHERE course_id = ?", (course_id,))
     execute(
@@ -417,7 +417,7 @@ def _title_from_items(items: list[dict]) -> str:
 def _require_course(course_id: str) -> dict:
     course = query_one("SELECT * FROM course WHERE id = ?", (course_id,))
     if course is None:
-        raise HTTPException(404, "That learning path was not found.")
+        raise HTTPException(404, "That study guide was not found.")
     return course
 
 

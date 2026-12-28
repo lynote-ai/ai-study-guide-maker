@@ -58,7 +58,7 @@ async def chat_text(
     json_mode: bool = False,
 ) -> str:
     if not settings.api_key:
-        raise LLMError("Set LLM_API_KEY to generate a path from your own files.")
+        raise LLMError("Set LLM_API_KEY to generate a study guide from your own files.")
     payload: dict = {
         "model": settings.model,
         "temperature": 0.2,

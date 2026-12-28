@@ -46,7 +46,7 @@ async def _run(course_id: str) -> None:
     cfg = settings()
     try:
         if not cfg.llm_configured:
-            raise LLMError("Set LLM_API_KEY to generate a path from your own files.")
+            raise LLMError("Set LLM_API_KEY to generate a study guide from your own files.")
         materials = query_all(
             "SELECT * FROM course_material WHERE course_id = ? ORDER BY name",
             (course_id,),
@@ -124,7 +124,7 @@ async def _run(course_id: str) -> None:
                     dump_json(written["questions"]),
                 ),
             )
-        _touch(course_id, status="ready", stage="ready", message="Your learning path is ready", progress=100)
+        _touch(course_id, status="ready", stage="ready", message="Your study guide is ready", progress=100)
     except Exception as exc:  # surface a short message; never the key or the request payload
         message = str(exc).strip() or "Generation failed."
         if len(message) > 400:
@@ -184,7 +184,7 @@ async def _arrange(cfg, course: dict, points: list[dict]) -> dict:
         payload = await chat_json(cfg, ARRANGE_SYSTEM, "\n".join(lines), max_tokens=1800)
     except LLMError:
         payload = {}
-    title = _clip(payload.get("title") or course["title"] or "Learning path", 180)
+    title = _clip(payload.get("title") or course["title"] or "Study guide", 180)
     overview = _clip(payload.get("overview") or "", 500)
     return {"title": title, "overview": overview, "chapters": payload.get("chapters") or []}
 

@@ -11,9 +11,9 @@ export function App() {
           <span className="mark" aria-hidden="true" />
           Lynote
         </a>
-        <span className="edition">Learning Path · Open edition</span>
+        <span className="edition">Study Guides · Open edition</span>
         <a className="text-link product-link" href={PRODUCT_URL}>
-          Full product
+          Try online
         </a>
       </header>
       <Routes>

@@ -71,7 +71,7 @@ export type Course = {
 };
 
 export const PRODUCT_URL =
-  "https://lynote.ai/learning-path?utm_source=github&utm_medium=app&utm_campaign=learning_path_oss";
+  "https://lynote.ai/ai-study-guide-maker?utm_source=github&utm_medium=app&utm_campaign=study_guide_maker_oss";
 
 export const HOME_URL =
-  "https://lynote.ai/?utm_source=github&utm_medium=app&utm_campaign=learning_path_oss";
+  "https://lynote.ai/?utm_source=github&utm_medium=app&utm_campaign=study_guide_maker_oss";

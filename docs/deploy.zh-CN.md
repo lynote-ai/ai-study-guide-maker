@@ -1,8 +1,8 @@
 # 部署
 
-[English](deploy.md) · [打开 Lynote 正式版](https://lynote.ai/learning-path?utm_source=github&utm_medium=docs&utm_campaign=learning_path_oss)
+[English](deploy.md) · [打开 Lynote 正式版](https://lynote.ai/ai-study-guide-maker?utm_source=github&utm_medium=docs&utm_campaign=study_guide_maker_oss)
 
-这份说明从一份新克隆的仓库写到「页面能打开、示例课能学、配上自己的密钥后能用自己的文件生成路径」。书架、生成和学习页跑在你自己的机器上。模型密钥用你在模型服务商那里创建的 OpenAI 兼容密钥。仓库里没有 Lynote 的密钥。
+这份说明从一份新克隆的仓库写到「页面能打开、示例课能学、配上自己的密钥后能用自己的文件生成学习指南」。书架、生成和学习页跑在你自己的机器上。模型密钥用你在模型服务商那里创建的 OpenAI 兼容密钥。仓库里没有 Lynote 的密钥。
 
 有两种跑法：
 
@@ -129,10 +129,10 @@ curl http://127.0.0.1:8000/api/health
 
 ## 5. 把学习闭环走通
 
-1. 打开页面，点 **Try 3 samples**。应进入 “Memory: encoding, storage, and retrieval”，Encoding 可学，Storage 锁定。
+1. 打开页面，点 **Open sample guide**。应进入 “Memory: encoding, storage, and retrieval”，Encoding 可学，Storage 锁定。
 2. 阅读讲解。紫色引用是 `examples/memory` 里的原句。
 3. 打开 **Quick check**，答完两题，点 **Continue**。Storage 解锁。Storage 的小测做完之前，Retrieval 保持锁定。
-4. 要用自己的材料生成：写好密钥并重启，然后加入文本、Markdown、PDF、`.docx` 或 `.pptx`。选择 **Guided** 或 **Overview**，再点 **Generate Learning Path**。
+4. 要用自己的材料生成：写好密钥并重启，然后加入文本、Markdown、PDF、`.docx` 或 `.pptx`。选择 **Guided** 或 **Overview**，再点 **Generate Study Guide**。
 5. 页面会经过 Read、Extract concepts、Arrange chapters、Write lessons。一份短笔记通常是几次模型调用。生成结果写在第 2 步或第 3 步所说的 SQLite 文件里。
 
 Guided 的章节比 Overview 长。可选的学习目标只改变侧重点。两者都不能补进上传文本里没有的事实。规则见 [pipeline.md](pipeline.md)。
@@ -181,7 +181,7 @@ LLM_MODEL=openai/gpt-4o-mini
 
 | 提示 | 处理 |
 | --- | --- |
-| Set `LLM_API_KEY` to generate a path from your own files | 健康检查是 `llm_configured: false`。改仓库根目录的 `.env`，确认 shell 没有导出空密钥，然后重启。 |
+| Set `LLM_API_KEY` to generate a study guide from your own files | 健康检查是 `llm_configured: false`。改仓库根目录的 `.env`，确认 shell 没有导出空密钥，然后重启。 |
 | The model rejected `LLM_API_KEY` | 服务商返回 401 或 403。密钥、根地址或模型名和该账号不一致。 |
 | The model endpoint could not be reached | `LLM_BASE_URL` 不对，或这台机器访问不到它。 |
 | The chat completions path was not found | 根地址里已经写了 `/chat/completions`，或对方用了别的路径。 |
@@ -189,7 +189,7 @@ LLM_MODEL=openai/gpt-4o-mini
 | Not enough learnable content was grounded in the sources | 正文太少，或模型给出的引文对不上原文。换一段有完整句子的短文。 |
 | No readable text was found | PDF 是扫描件，或幻灯片里没有文字。 |
 | Private and local links are not fetched | 改用公网 `https` 地址。 |
-| No public captions were found for that video | 改传 `.srt` 或 `.vtt`，或在 [Lynote](https://lynote.ai/learning-path?utm_source=github&utm_medium=docs&utm_campaign=learning_path_oss) 打开这节讲座。 |
+| No public captions were found for that video | 改传 `.srt` 或 `.vtt`，或在 [Lynote](https://lynote.ai/ai-study-guide-maker?utm_source=github&utm_medium=docs&utm_campaign=study_guide_maker_oss) 打开这节讲座。 |
 
 **Try again** 会把这门课的流水线再跑一遍。示例课已经完成，没有重试。
 
@@ -218,6 +218,6 @@ cd server
 
 - 仓库根目录有 `.env`，`git status` 里没有它。
 - `/api/health` 按你的意图返回 `llm_configured` 为 true 或 false，正文里没有密钥。
-- **Try 3 samples** 能打开记忆课程，后面的章节是锁定的。
+- **Open sample guide** 能打开记忆课程，后面的章节是锁定的。
 - 配上密钥后，一份短文本能走完 Read → Extract → Arrange → Write，讲解里的引文来自这份文本。
 - `learning-path.db` 留在 `data/` 下，没有被提交。

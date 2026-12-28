@@ -1,6 +1,6 @@
 # Pipeline
 
-A path is finished only when every taught claim can be pointed at a sentence in the materials. The hosted Lynote product uses the same learning loop. This edition runs that loop against an OpenAI-compatible chat endpoint you configure.
+A study guide is finished only when every taught claim can be pointed at a sentence in the materials. The hosted Lynote product uses the same learning loop. This edition runs that loop against an OpenAI-compatible chat endpoint you configure.
 
 ## 1. Read
 
@@ -36,6 +36,6 @@ The workspace is Learn, Review, and Quick check.
 - The following chapter unlocks when every question in the current chapter has an answer.
 - Ask is a separate call. Its instructions tell the model to refuse when the chapter sources do not contain the answer.
 
-## Sample path
+## Sample guide
 
-`examples/memory/` is a three-note course on encoding, storage, and retrieval. `POST /api/courses/sample` loads lessons and questions that quote those files. Tests fail if a sample quote is no longer a substring of its note. That path is the zero-key way to walk the study cycle.
+`examples/memory/` is a three-note course on encoding, storage, and retrieval. `POST /api/courses/sample` loads lessons and questions that quote those files. Tests fail if a sample quote is no longer a substring of its note. Open the sample guide to try the full study cycle without a model key.

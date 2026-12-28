@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-- The demo now follows one study session on one page of notes: it teaches the key points with their sources, holds the answer back when pushed, and explains after the student tries. Narrated, in English (49 seconds) and Chinese (56 seconds); each README shows its own.
+- Present the existing Learning Path app as Lynote AI Study Guide Maker in both READMEs, deployment guides and the app. The built-in Memory guide uses the same three notes and chapter checks.
+- Add English and Chinese 27-second walkthroughs, a sample question with a hint and source, and a new social preview.
+- Point clone and marketplace instructions at the new repository name. The plugin and skill still use `ai-tutor`.
+- Clarify the tutor benchmark count and remove the claim that four malformed or empty exchanges were premature actions. The earlier narrated tutor demonstrations remain in `docs/media/`.
 
 ## 0.2.0 — 2026-12-13
 

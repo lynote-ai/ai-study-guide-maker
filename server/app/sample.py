@@ -252,7 +252,7 @@ The correction should arrive after the attempt, so the attempt itself still coun
         "title": "Memory: encoding, storage, and retrieval",
         "goal": "Understand how a memory is formed, kept, and recalled.",
         "depth": "guided",
-        "overview": "Three notes, one path: how a trace is encoded, how it is kept, and how a cue brings it back.",
+        "overview": "Three notes in one study guide. Explore how memories form, last and return.",
         "materials": materials,
         "chapters": chapters,
     }

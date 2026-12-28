@@ -1,8 +1,8 @@
 # Deploy
 
-[简体中文](deploy.zh-CN.md) · [Configuration reference](configuration.md) · [Hosted Lynote](https://lynote.ai/learning-path?utm_source=github&utm_medium=docs&utm_campaign=learning_path_oss)
+[简体中文](deploy.zh-CN.md) · [Configuration reference](configuration.md) · [Hosted Lynote](https://lynote.ai/ai-study-guide-maker?utm_source=github&utm_medium=docs&utm_campaign=study_guide_maker_oss)
 
-This page is the path from a fresh clone to a running learning path. One machine runs the shelf, the generator, and the study workspace. You bring an OpenAI-compatible chat key. The repository does not contain one.
+Run AI Study Guide Maker locally with Docker or a development server. One machine runs the shelf, the generator, and the study workspace. You bring an OpenAI-compatible chat key. The repository does not contain one.
 
 Two ways to run it:
 
@@ -129,10 +129,10 @@ The JSON must not contain the key string. On the shelf, `llm_configured: false` 
 
 ## 5. Confirm the product loop
 
-1. Open the UI and choose **Try 3 samples**. You should land on “Memory: encoding, storage, and retrieval” with Encoding open and Storage locked.
+1. Open the UI and choose **Open sample guide**. You should land on “Memory: encoding, storage, and retrieval” with Encoding open and Storage locked.
 2. Read the lesson. The purple quotes are sentences from `examples/memory`.
 3. Open **Quick check**, answer both questions, and choose **Continue**. Storage unlocks. Retrieval stays locked until Storage’s quiz is finished.
-4. To generate from your own material, set a key, restart, and add a text, Markdown, PDF, `.docx`, or `.pptx` file. Choose **Guided** or **Overview**, then **Generate Learning Path**.
+4. To generate from your own material, set a key, restart, and add a text, Markdown, PDF, `.docx`, or `.pptx` file. Choose **Guided** or **Overview**, then **Generate Study Guide**.
 5. The page moves through Read, Extract concepts, Arrange chapters, and Write lessons. A short note usually finishes in a few model calls. The finished course is stored in the SQLite file from step 2 or 3.
 
 A guided chapter is longer than an overview chapter. The optional goal changes emphasis. Neither one may add facts that are not in the uploaded text. The rules are in [pipeline.md](pipeline.md).
@@ -179,7 +179,7 @@ The failed course shows the message on the progress page. These are the ones dep
 
 | Message | What to do |
 | --- | --- |
-| Set `LLM_API_KEY` to generate a path from your own files | The health check is `llm_configured: false`. Edit the root `.env`, make sure the shell is not exporting an empty key, and restart. |
+| Set `LLM_API_KEY` to generate a study guide from your own files | The health check is `llm_configured: false`. Edit the root `.env`, make sure the shell is not exporting an empty key, and restart. |
 | The model rejected `LLM_API_KEY` | The provider returned 401 or 403. The key, the base URL, or the model name does not match that account. |
 | The model endpoint could not be reached | `LLM_BASE_URL` is wrong or the host cannot open it. |
 | The chat completions path was not found | The base URL already includes `/chat/completions`, or the provider uses a different path. |
@@ -187,7 +187,7 @@ The failed course shows the message on the progress page. These are the ones dep
 | Not enough learnable content was grounded in the sources | The file has too little prose, or the model’s quotes did not match the text. Try a shorter passage with real sentences. |
 | No readable text was found | The PDF is a scan, or the slides have no text. |
 | Private and local links are not fetched | Use a public `https` URL. |
-| No public captions were found for that video | Upload a `.srt` or `.vtt`, or open the lecture on [Lynote](https://lynote.ai/learning-path?utm_source=github&utm_medium=docs&utm_campaign=learning_path_oss). |
+| No public captions were found for that video | Upload a `.srt` or `.vtt`, or open the lecture on [Lynote](https://lynote.ai/ai-study-guide-maker?utm_source=github&utm_medium=docs&utm_campaign=study_guide_maker_oss). |
 
 **Try again** reruns the pipeline for that course. The sample course has no retry because it is already complete.
 
@@ -216,6 +216,6 @@ cd server
 
 - `.env` is present at the repository root and `git status` does not list it.
 - `/api/health` returns `llm_configured` true or false on purpose, and the body does not contain the key.
-- **Try 3 samples** opens the memory course with later chapters locked.
+- **Open sample guide** opens the memory course with later chapters locked.
 - With a key, a short text file finishes Read → Extract → Arrange → Write and opens a lesson whose quotes are from that file.
 - `learning-path.db` stays under `data/` and is not committed.
