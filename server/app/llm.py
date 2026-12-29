@@ -2,16 +2,58 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+from contextlib import asynccontextmanager, nullcontext
+from contextvars import ContextVar
+from time import perf_counter
 
 import httpx
 
+from . import timing
 from .config import Settings
+
+
+_session: ContextVar[tuple[asyncio.Task, Settings, httpx.AsyncClient] | None] = ContextVar(
+    "guide_chat_session", default=None
+)
+
+
+@asynccontextmanager
+async def generation_client(settings: Settings):
+    """Reuse one connection pool for the sequential calls in a single guide."""
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        token = _session.set((asyncio.current_task(), settings, client))
+        try:
+            yield
+        finally:
+            _session.reset(token)
+
+
+def _chat_client(settings: Settings):
+    session = _session.get()
+    # A child task can inherit the parent's context but not its pool.
+    if session and session[0] is asyncio.current_task() and session[1] is settings:
+        client = session[2]
+        # Each prompt was previously sent with a fresh cookie jar. Preserve that
+        # boundary while keeping the TCP/TLS connection alive.
+        if getattr(client, "cookies", None):
+            client.cookies.clear()
+        return nullcontext(client)
+    return httpx.AsyncClient(timeout=120.0)
 
 
 class LLMError(Exception):
     pass
+
+
+class IncompleteOutput(LLMError):
+    """A length stop is explicit, even when the JSON happens to parse."""
+
+
+class ConfigurationError(LLMError):
+    """Permanent provider configuration failures should stop the whole job."""
 
 
 def parse_json_object(raw: str) -> dict:
@@ -33,21 +75,46 @@ def parse_json_object(raw: str) -> dict:
 
 
 async def chat_json(settings: Settings, system: str, user: str, max_tokens: int = 2500) -> dict:
-    raw = await chat_text(settings, system, user, max_tokens=max_tokens, json_mode=True)
+    # A single shared retry for malformed or length-limited output. Never
+    # concatenate fragments or send the rejected draft back as instructions.
     try:
-        return parse_json_object(raw)
-    except (json.JSONDecodeError, LLMError):
-        raw = await chat_text(
-            settings,
-            system,
-            user + "\n\nReturn the JSON object only.",
-            max_tokens=max_tokens,
-            json_mode=False,
-        )
+        raw = await chat_text(settings, system, user, max_tokens=max_tokens, json_mode=True)
+    except IncompleteOutput:
+        correction = ("Output was cut short. Return compact complete JSON. Keep all required "
+                      "items, identifiers, evidence and exceptions. Shorten the wording only.")
+    else:
         try:
             return parse_json_object(raw)
-        except json.JSONDecodeError as exc:
-            raise LLMError("The model did not return JSON.") from exc
+        except (json.JSONDecodeError, LLMError):
+            correction = "Return the JSON object only."
+    raw = await chat_text(settings, system, user + "\n\n" + correction,
+                          max_tokens=max_tokens, json_mode=False)
+    try:
+        return parse_json_object(raw)
+    except json.JSONDecodeError as exc:
+        raise LLMError("The model did not return JSON.") from exc
+
+
+def _check_pause(trace: timing.GenerationTiming | None) -> None:
+    if trace and (trace.total["unknown"] or trace.total["timeouts"]):
+        raise LLMError("Generation paused after an interrupted request. No further requests were sent.")
+
+
+async def _post(client, url, headers, payload):
+    """Count every outbound attempt, including explicit format/rate-limit retries."""
+    trace = timing.active.get()
+    # An interruption can arrive while this task waits for Retry-After.
+    _check_pause(trace)
+    started = perf_counter()
+    try:
+        response = await client.post(url, headers=headers, json=payload)
+    except (Exception, asyncio.CancelledError) as exc:
+        if trace:
+            trace.record(payload["messages"][0]["content"], started, error=exc)
+        raise
+    if trace:
+        trace.record(payload["messages"][0]["content"], started, status=response.status_code)
+    return response
 
 
 async def chat_text(
@@ -59,13 +126,17 @@ async def chat_text(
 ) -> str:
     if not settings.api_key:
         raise LLMError("Set LLM_API_KEY to generate a study guide from your own files.")
+    if len(user) > 48000:
+        raise LLMError("The request would omit source text. Use a smaller set of materials.")
+    trace = timing.active.get()
+    _check_pause(trace)
     payload: dict = {
         "model": settings.model,
         "temperature": 0.2,
         "max_tokens": max_tokens,
         "messages": [
             {"role": "system", "content": system},
-            {"role": "user", "content": user[:48000]},
+            {"role": "user", "content": user},
         ],
     }
     if json_mode:
@@ -73,22 +144,40 @@ async def chat_text(
     url = f"{settings.base_url}/chat/completions"
     headers = {"Authorization": f"Bearer {settings.api_key}"}
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            response = await client.post(url, headers=headers, json=payload)
-            if response.status_code >= 400 and json_mode:
+        async with _chat_client(settings) as client:
+            response = await _post(client, url, headers, payload)
+            if json_mode and response.status_code in (400, 422):
                 payload.pop("response_format", None)
-                response = await client.post(url, headers=headers, json=payload)
+                response = await _post(client, url, headers, payload)
+            elif response.status_code == 429:
+                delay = response.headers.get("Retry-After", "1")
+                if delay.isdigit() and len(delay) <= 2 and int(delay) <= 5:
+                    await asyncio.sleep(int(delay))
+                    response = await _post(client, url, headers, payload)
+    except (httpx.TimeoutException, TimeoutError) as exc:
+        raise LLMError("The model request timed out. Check provider usage before retrying.") from exc
     except httpx.HTTPError as exc:
         raise LLMError("The model endpoint could not be reached. Check LLM_BASE_URL.") from exc
+    if response.status_code in (401, 403, 404):
+        raise ConfigurationError(_public_http_error(response.status_code))
     if response.status_code >= 400:
         raise LLMError(_public_http_error(response.status_code))
     try:
         body = response.json()
-        content = body["choices"][0]["message"]["content"]
+        choice = body["choices"][0]
+        if not isinstance(choice, dict):
+            raise TypeError
+        if choice.get("finish_reason") in ("length", "max_tokens"):
+            if trace:
+                trace.truncated(system)
+            raise IncompleteOutput("The response reached its output limit.")
+        content = choice["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise LLMError("The model endpoint returned an unexpected response.") from exc
     if isinstance(content, list):
-        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+        if not all(isinstance(part, dict) and isinstance(part.get("text"), str) for part in content):
+            raise LLMError("The model endpoint returned an unexpected content part.")
+        content = "".join(part["text"] for part in content)
     if not isinstance(content, str) or not content.strip():
         raise LLMError("The model returned an empty response.")
     return content

@@ -13,7 +13,8 @@ flowchart LR
   model[Your chat model]
 
   shelf --> parse --> extract
-  extract --> arrange --> write --> study
+  extract --> arrange --> write --> review[Review evidence] --> study
+  review --> model
   extract --> model
   arrange --> model
   write --> model
@@ -26,7 +27,7 @@ flowchart LR
 | --- | --- |
 | `web/` | Shelf, generation progress, and the study workspace. Vite in development, static files behind the API in Docker. |
 | `server/app/parse.py` | PDF, Word, PowerPoint, Excel, text, HTML, CSV, subtitles, public web pages, and YouTube captions when a transcript is public. Audio and video go to your transcription endpoint. |
-| `server/app/pipeline.py` | Extract, arrange, write. Drops any concept or question whose quote is not in the source. |
+| `server/app/pipeline.py` | Coordinates extraction and planning in `planning.py`, drafting and review in `writing.py` and evidence checks in `validation.py`. |
 | `server/app/sample.py` | The three-note memory path. It does not call a model. |
 | `data/learning-path.db` | SQLite on the machine that runs the server. Uploaded binaries are not kept; extracted text is. |
 
@@ -35,7 +36,7 @@ flowchart LR
 1. The shelf stores extracted spans for each card.
 2. Generate copies those spans onto a course and starts the pipeline.
 3. The study page polls `GET /api/courses/{id}` until `status` is `ready` or `failed`.
-4. Chapter 1 is open. The next chapter stays locked, and its lesson is omitted from the response, until the current quiz is finished.
+4. A ready guide may have `stage=partial`. The workspace shows limitations and source coverage. Unlock the next chapter by completing the current quiz or opening a reading-only chapter.
 5. Ask sends only the current lesson and its source quotes to the model.
 
 ## What stays on Lynote

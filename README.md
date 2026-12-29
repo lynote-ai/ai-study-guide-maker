@@ -2,7 +2,7 @@
 
 **Turn lecture notes, PDFs and slides into an interactive study guide.** Review one chapter at a time, check key ideas against the original text and try a question before you see the answer.
 
-[**Create a guide on Lynote ↗**](https://lynote.ai/ai-study-guide-maker?utm_source=github&utm_medium=readme&utm_campaign=study_guide_maker_oss&utm_content=hero_en) · [Try a question](#try-a-question) · [Run locally](#run-locally) · [Tutor skill](#ai-tutor-skill) · [Benchmark](#tutor-benchmark) · [中文](README.zh-CN.md)
+[**Create a guide on Lynote ↗**](https://lynote.ai/ai-study-guide-maker?utm_source=github&utm_medium=readme&utm_campaign=study_guide_maker_oss&utm_content=hero_en) · [Try a question](#try-a-question) · [Run locally](#run-locally) · [Guide quality](#study-guide-quality) · [Tutor skill](#ai-tutor-skill) · [Tutor benchmark](#tutor-benchmark) · [中文](README.zh-CN.md)
 
 [![Three notes become a guide on memory. Read a passage, review the chapter, ask for a hint and check the source after answering.](docs/media/study-guide.gif)](docs/media/study-guide.mp4)
 
@@ -86,14 +86,16 @@ Set `LLM_API_KEY` in `.env`. To choose another OpenAI-compatible endpoint, set `
 
 Add files or paste a public link, then give the guide a goal. Try “Help me tell rehearsal and consolidation apart.”
 
-![Three Markdown files on the shelf with a goal and the Guided option selected.](docs/images/guide/setup.png)
+The web app defaults to **English** for lessons, summaries, practice and answers. Select **Match materials** to follow the language of the sources. Direct quotes stay in the original language so you can check them against the file.
+
+![Three Markdown files, a learning goal, English as the guide language and Guided depth.](docs/images/guide/setup.png)
 
 | Depth | Best for | Requested lesson length per chapter |
 | --- | --- | ---: |
-| **Overview** | A quick pass before class | 180–280 words |
-| **Guided** | Working through an unfamiliar idea | 450–700 words |
+| **Overview** | A quick pass before class | Up to 200 English words or 320 Chinese characters |
+| **Guided** | Working through an unfamiliar idea | Up to 400 English words or 650 Chinese characters |
 
-These are prompt targets. Actual length varies. Select **Generate Study Guide** to start. [See the generation instructions](server/app/pipeline.py#L231-L247)
+These are prompt targets. A short source can yield a short lesson. Select **Generate Study Guide** to start. [See the generation instructions](server/app/writing.py)
 
 ### Supported materials
 
@@ -109,13 +111,30 @@ Use up to 20 sources, 20 MB per file. For scanned PDFs, run OCR first. Long docu
 
 ## How a quote makes it into a guide
 
-The server looks for each quoted passage in the source after normalizing whitespace. It discards fragments shorter than 24 characters and duplicate quotes. A quiz question must cite text found in a quote from its own chapter.
+The server matches each passage against the original text, including short complete sentences. Each generated chapter targets two to four questions, starting with a concept check and an application. After you answer, you can inspect each supporting passage, including the different rules used in a calculation.
+
+Your configured model reviews the lesson and solves questions from their cited passages in separate calls. Replacing a rejected question can take additional calls and increase cost. If a chapter fails review, you can still read its source excerpts. A **Partial guide** notice flags missing material or limited practice.
 
 ![Locate source text, match quotes, build chapters and present the guide. Unmatched concepts are dropped. A failed lesson falls back to the points and quotes.](docs/images/guide/sources.png)
 
 A match confirms that the words appear in the material. Read the passage in context to check the interpretation.
 
 [Quote matching](server/app/textutil.py) · [Generation pipeline](docs/pipeline.md) · [Architecture](docs/architecture.md)
+
+## Study guide quality
+
+**A two-hour limit doesn't tell you how long someone stayed.** If the first half hour is free and each additional half hour costs 7 credits, a 90-minute session costs 14 credits. A two-hour session costs 21. A fair question has to say how long the session lasted or ask for the maximum fee.
+
+The **v2.3 RC9** candidate checks for missing conditions like this, conflicting explanations and calculations that disagree with a chapter summary. You can still get an incorrect answer. Check the cited text before relying on it.
+
+| Same 100 synthetic source sets, 50 English and 50 Chinese | RC7 | RC8 |
+| --- | ---: | ---: |
+| Lessons that support both study tasks without a material error | 67/100 | 78/100 |
+| Guides marked complete by the app | 79/100 | 81/100 |
+| Questions that passed a separate quality review | 250/278 | 238/283 |
+| Complete guides with passing lessons and all questions correct and supported | 50/100 | 50/100 |
+
+**RC9 has only been checked offline.** All 1,263 server tests passed locally. The last live generation run was RC8. [Read the evaluation method, limitations and RC9 replay results](docs/guide-quality.md).
 
 ## AI Tutor skill
 

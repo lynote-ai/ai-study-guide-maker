@@ -8,7 +8,7 @@ Copy `.env.example` to `.env` in the repository root. The server reads that file
 | --- | --- | --- |
 | `LLM_API_KEY` | For your own files | Sent only to `LLM_BASE_URL`. Leave it empty to run the sample guide. |
 | `LLM_BASE_URL` | No | OpenAI-compatible root. The app calls `{LLM_BASE_URL}/chat/completions`. Default `https://api.openai.com/v1`. Do not include `/chat/completions` in this value. |
-| `LLM_MODEL` | No | Chat model for extract, arrange, lessons, and Ask. Default `gpt-4o-mini`. |
+| `LLM_MODEL` | No | Chat model for extraction, planning, lessons, review and Ask. Default `gpt-4o-mini`. |
 | `LLM_TRANSCRIBE_MODEL` | No | Model for `POST {base}/audio/transcriptions` when you upload audio or video. Default `whisper-1`. |
 | `DATA_DIR` | No | Directory for `learning-path.db`. A relative path is resolved from the process working directory. Default `./data`. Docker Compose sets this to `/app/data` and mounts the host `./data` directory there. |
 
@@ -16,7 +16,7 @@ The listen port is not an environment variable. Docker Compose publishes contain
 
 ## Endpoints that accept the key
 
-Chat calls go to `{LLM_BASE_URL}/chat/completions`. Gateways that reject JSON mode are retried once without `response_format`. Transcription goes to `{LLM_BASE_URL}/audio/transcriptions`. If that route is missing, upload a `.srt` or `.vtt` file, or open the lecture on [Lynote](https://lynote.ai/ai-study-guide-maker?utm_source=github&utm_medium=docs&utm_campaign=study_guide_maker_oss).
+Chat calls go to `{LLM_BASE_URL}/chat/completions`. A JSON-mode request that returns HTTP 400 or 422 is retried once without `response_format`. Short rate limits may be retried once. HTTP 401, 403 and 404 stop generation. Transcription goes to `{LLM_BASE_URL}/audio/transcriptions`. If that route is missing, upload a `.srt` or `.vtt` file, or open the lecture on [Lynote](https://lynote.ai/ai-study-guide-maker?utm_source=github&utm_medium=docs&utm_campaign=study_guide_maker_oss).
 
 After editing `.env`, start the process again. A container or uvicorn that is already running keeps the previous environment.
 
@@ -25,8 +25,10 @@ After editing `.env`, start the process again. A container or uvicorn that is al
 - 20 sources on the shelf
 - 20 MB per upload
 - about 200,000 characters stored per source
-- about 56,000 characters sent through the model for one course, sampled when the source is longer
+- up to eight extraction batches of 6,500 source characters per guide, sampled when needed
 - 40 grounded points and 8 chapters
+
+Budget for extraction, one outline, one draft per chapter and a final review per group of drafts. A malformed chapter can trigger one rewrite. JSON repair and transport retries can add requests. [Details and fallback behavior](pipeline.md)
 
 ## Security
 

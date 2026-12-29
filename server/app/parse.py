@@ -11,6 +11,9 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
+from .textutil import clip_spans, split_text
+
+
 class ParseError(Exception):
     pass
 
@@ -70,10 +73,6 @@ def parse_transcript(text: str, locator_prefix: str = "caption") -> list[dict]:
     return _finalize(_plain(text, locator_prefix=locator_prefix))
 
 
-def parse_transcript(text: str, locator_prefix: str = "caption") -> list[dict]:
-    return _finalize(_plain(text, locator_prefix=locator_prefix))
-
-
 def parse_upload(name: str, data: bytes) -> list[dict]:
     if len(data) > MAX_UPLOAD_BYTES:
         raise ParseError("Each file needs to be 20 MB or smaller.")
@@ -89,18 +88,26 @@ def parse_upload(name: str, data: bytes) -> list[dict]:
             "This open edition reads PDF, Word (.docx), PowerPoint (.pptx), "
             "Excel (.xlsx), text, Markdown, HTML, CSV, and subtitles (.srt, .vtt)."
         )
-    if ext == ".pdf":
-        spans = _pdf(data)
-    elif ext == ".docx":
-        spans = _docx(data)
-    elif ext == ".pptx":
-        spans = _pptx(data)
-    elif ext == ".xlsx":
-        spans = _xlsx(data)
+    readers = {".pdf": _pdf, ".docx": _docx, ".pptx": _pptx, ".xlsx": _xlsx}
+    if ext in readers:
+        from zipfile import BadZipFile
+
+        from docx.opc.exceptions import OpcError
+        from openpyxl.utils.exceptions import InvalidFileException
+        from pptx.exc import PythonPptxError
+        from pypdf.errors import PyPdfError
+
+        try:
+            spans = readers[ext](data)
+        except (BadZipFile, OpcError, PythonPptxError, PyPdfError, InvalidFileException,
+                OSError, ValueError, KeyError, IndexError, SyntaxError) as exc:
+            raise ParseError(
+                f"Could not read this {ext} document. Open it, export an unlocked copy, and try again."
+            ) from exc
     elif ext in {".html", ".htm"}:
         spans = _html(data.decode("utf-8", errors="replace"), locator_prefix="section")
     elif ext == ".csv":
-        spans = _plain(data.decode("utf-8", errors="replace"), locator_prefix="rows")
+        spans = _rows(data.decode("utf-8-sig", errors="replace").splitlines(), "rows")
     else:
         spans = _plain(data.decode("utf-8", errors="replace"), locator_prefix="section")
     return _finalize(spans)
@@ -135,43 +142,58 @@ def youtube_id(url: str) -> str | None:
     return None
 
 
+_PASSAGE_CHARS = 1200
+
+
 def _finalize(spans: list[dict]) -> list[dict]:
+    """Retain short, meaningful pages and report missing pages before sampling."""
     ready = []
+    empty = []
     for span in spans:
         text = (span.get("text") or "").replace("\x00", "").strip()
-        if len(text) < 40:
+        if not text:
+            empty.append(span["locator"])
             continue
-        ready.append({"locator": span["locator"], "text": text[:8000]})
+        for part in split_text(text, _PASSAGE_CHARS):
+            ready.append({"locator": span["locator"], "text": part})
     if not ready:
         raise ParseError("No readable text was found. Scans and empty slides need a text layer or a transcript.")
-    clipped = []
-    total = 0
-    for span in ready:
-        if total >= MAX_TEXT_CHARS:
-            break
-        clipped.append(span)
-        total += len(span["text"])
-    return clipped
+
+    # Bound storage separately from the course-wide extraction budget.
+    kept, warning = clip_spans(ready, max_chars=MAX_TEXT_CHARS, max_batches=len(ready))
+    notices = []
+    if empty:
+        examples = ", ".join(empty[:5])
+        remaining = f" and {len(empty) - 5} more" if len(empty) > 5 else ""
+        notices.append(f"No readable text on {examples}{remaining}.")
+    if warning:
+        notices.append(f"File limit reached. Stored {len(kept)} of {len(ready)} passages.")
+    if notices:
+        kept[0]["warning"] = " ".join(notices)
+    return kept
 
 
 def _plain(text: str, locator_prefix: str) -> list[dict]:
-    blocks = [block.strip() for block in re.split(r"\n\s*\n", text) if block.strip()]
-    if not blocks:
-        blocks = [text.strip()]
+    return [
+        {"locator": f"{locator_prefix} {index}", "text": part}
+        for index, part in enumerate(split_text(text.strip(), _PASSAGE_CHARS), 1)
+    ]
+
+
+def _rows(lines: Iterable[str], prefix: str) -> list[dict]:
+    """Group consecutive rows with their original line range as the locator."""
     spans = []
-    bucket: list[str] = []
+    bucket = []
+    first = 1
     size = 0
-    index = 1
-    for block in blocks:
-        if bucket and size + len(block) > 1200:
-            spans.append({"locator": f"{locator_prefix} {index}", "text": "\n\n".join(bucket)})
-            index += 1
-            bucket = []
-            size = 0
-        bucket.append(block)
-        size += len(block)
+    for index, row in enumerate(lines, 1):
+        if bucket and size + len(row) > _PASSAGE_CHARS:
+            spans.append({"locator": f"{prefix} {first}-{index - 1}", "text": "\n".join(bucket)})
+            first, bucket, size = index, [], 0
+        bucket.append(row)
+        size += len(row) + 1
     if bucket:
-        spans.append({"locator": f"{locator_prefix} {index}", "text": "\n\n".join(bucket)})
+        spans.append({"locator": f"{prefix} {first}-{first + len(bucket) - 1}", "text": "\n".join(bucket)})
     return spans
 
 
@@ -182,8 +204,7 @@ def _pdf(data: bytes) -> list[dict]:
     spans = []
     for index, page in enumerate(reader.pages, start=1):
         text = page.extract_text() or ""
-        if text.strip():
-            spans.append({"locator": f"p. {index}", "text": text})
+        spans.append({"locator": f"p. {index}", "text": text})
     return spans
 
 
@@ -200,21 +221,27 @@ def _docx(data: bytes) -> list[dict]:
     return _plain("\n\n".join(parts), locator_prefix="section")
 
 
+def _slide_text(shapes) -> Iterable[str]:
+    for shape in shapes:
+        if shape.has_table:
+            for row in shape.table.rows:
+                cells = [cell.text.strip() for cell in row.cells]
+                if any(cells):
+                    yield " | ".join(cells)
+        elif shape.has_text_frame:
+            yield shape.text_frame.text.strip()
+        elif hasattr(shape, "shapes"):
+            yield from _slide_text(shape.shapes)
+
+
 def _pptx(data: bytes) -> list[dict]:
     from pptx import Presentation
 
     presentation = Presentation(io.BytesIO(data))
-    spans = []
-    for index, slide in enumerate(presentation.slides, start=1):
-        parts = []
-        for shape in slide.shapes:
-            if getattr(shape, "has_text_frame", False):
-                text = shape.text_frame.text.strip()
-                if text:
-                    parts.append(text)
-        if parts:
-            spans.append({"locator": f"slide {index}", "text": "\n".join(parts)})
-    return spans
+    return [
+        {"locator": f"slide {i}", "text": "\n".join(filter(None, _slide_text(slide.shapes)))}
+        for i, slide in enumerate(presentation.slides, start=1)
+    ]
 
 
 def _xlsx(data: bytes) -> list[dict]:
@@ -224,13 +251,12 @@ def _xlsx(data: bytes) -> list[dict]:
     spans = []
     try:
         for sheet in workbook.worksheets:
-            rows = []
-            for row in sheet.iter_rows(values_only=True):
-                cells = [str(cell).strip() for cell in row if cell not in (None, "")]
-                if cells:
-                    rows.append(" | ".join(cells))
-            if rows:
-                spans.extend(_plain("\n".join(rows), locator_prefix=sheet.title or "sheet"))
+            rows = (
+                " | ".join("" if cell is None else str(cell).strip() for cell in row)
+                if any(cell not in (None, "") for cell in row) else ""
+                for row in sheet.iter_rows(values_only=True)
+            )
+            spans.extend(_rows(rows, f"{sheet.title} rows"))
     finally:
         workbook.close()
     return spans
@@ -291,7 +317,9 @@ def _fetch_html(url: str) -> tuple[str, str]:
             content_type = response.headers.get("content-type", "")
             if "text" not in content_type and "html" not in content_type and "json" not in content_type:
                 raise ParseError("That link is not a readable page. Upload a transcript or a document instead.")
-            body = response.content[:2_000_000]
+            if len(response.content) > 2_000_000:
+                raise ParseError("This page exceeds 2 MB. Upload the text as a file to avoid truncation.")
+            body = response.content
             title = ""
             if "html" in content_type:
                 from bs4 import BeautifulSoup

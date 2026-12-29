@@ -5,6 +5,7 @@ from __future__ import annotations
 import mimetypes
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,10 +14,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .config import settings
-from .db import connect, dump_json, execute, load_json, query_all, query_one
+from .db import connect, delete_guide, dump_json, execute, load_json, query_all, query_one
 from .llm import LLMError, transcribe
 from .parse import (
     AUDIO_EXTENSIONS,
+    MAX_UPLOAD_BYTES,
     ParseError,
     extension_of,
     kind_for,
@@ -26,6 +28,7 @@ from .parse import (
 )
 from .pipeline import answer_question, new_id, now, start
 from .sample import course_body
+from .validation import contains_han
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -54,15 +57,19 @@ class CourseIn(BaseModel):
     item_ids: list[str] = Field(min_length=1, max_length=20)
     goal: str = ""
     depth: str = "guided"
+    guide_language: Literal["en", "source"] = "source"
     title: str = ""
 
 
 class QuizIn(BaseModel):
     option_id: str
+    # Optional for legacy clients that submit the next answer in order.
+    question_index: int | None = Field(default=None, ge=0, strict=True)
 
 
 class NoteIn(BaseModel):
-    text: str = ""
+    text: str = Field(max_length=8000)
+    previous_text: str | None = Field(default=None, max_length=8000)
 
 
 class AskIn(BaseModel):
@@ -84,11 +91,14 @@ def shelf() -> dict:
 
 @app.post("/api/shelf/upload")
 async def upload(files: list[UploadFile] = File(...)) -> dict:
-    created = []
+    if _shelf_count() + len(files) > 20:
+        raise HTTPException(400, "The shelf holds 20 sources. Remove one before adding another.")
+    # Parse the whole batch before saving any file so a failed upload can be retried.
+    pending = []
     for upload_file in files:
-        if _shelf_count() >= 20:
-            raise HTTPException(400, "The shelf holds 20 sources. Remove one before adding another.")
-        data = await upload_file.read()
+        data = await upload_file.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(400, "Each file needs to be 20 MB or smaller.")
         name = upload_file.filename or "notes.txt"
         try:
             if extension_of(name) in AUDIO_EXTENSIONS:
@@ -105,8 +115,8 @@ async def upload(files: list[UploadFile] = File(...)) -> dict:
             raise HTTPException(400, str(exc)) from exc
         except LLMError as exc:
             raise HTTPException(400, str(exc)) from exc
-        created.append(_insert_shelf(name, kind_for(name), spans))
-    return {"items": created}
+        pending.append((name, kind_for(name), spans))
+    return {"items": [_insert_shelf(*entry) for entry in pending]}
 
 
 @app.post("/api/shelf/link")
@@ -130,7 +140,7 @@ def remove_item(item_id: str) -> dict:
 def courses() -> dict:
     rows = query_all(
         """
-        SELECT id, title, status, progress, sample, updated_at
+        SELECT id, title, status, stage, progress, sample, updated_at, guide_language
         FROM course ORDER BY updated_at DESC
         """
     )
@@ -150,15 +160,17 @@ def create_course(body: CourseIn) -> dict:
             raise HTTPException(400, "One of the shelf items is no longer there. Refresh and try again.")
         items.append(row)
     course_id = new_id()
-    title = (body.title or "").strip() or _title_from_items(items)
+    title = body.title.strip() or _title_from_items(items)
+    if body.guide_language == "en" and contains_han(title):
+        title = "Study guide"
     stamp = now()
     execute(
         """
         INSERT INTO course
-        (id, title, goal, depth, status, stage, message, progress, warning, overview, sample, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'generating', 'read', 'Reading your materials', 5, '', '', 0, ?, ?)
+        (id, title, goal, depth, status, stage, message, progress, warning, overview, sample, created_at, updated_at, guide_language)
+        VALUES (?, ?, ?, ?, 'generating', 'read', 'Reading your materials', 5, '', '', 0, ?, ?, ?)
         """,
-        (course_id, title, body.goal.strip()[:400], body.depth, stamp, stamp),
+        (course_id, title, body.goal.strip()[:400], body.depth, stamp, stamp, body.guide_language),
     )
     for item in items:
         execute(
@@ -227,20 +239,21 @@ def retry_course(course_id: str) -> dict:
     course = _require_course(course_id)
     if course["sample"]:
         raise HTTPException(400, "The sample guide is already complete.")
-    if course["status"] == "generating":
-        raise HTTPException(400, "This guide is still being written.")
+    if course["status"] != "failed":
+        raise HTTPException(409, "Only a failed guide can be retried.")
     if not settings().llm_configured:
         raise HTTPException(400, "Set LLM_API_KEY to generate a study guide from your own files.")
-    execute("DELETE FROM chapter WHERE course_id = ?", (course_id,))
-    execute("DELETE FROM chapter_state WHERE course_id = ?", (course_id,))
-    execute(
+    claimed = execute(
         """
         UPDATE course
-        SET status = 'generating', stage = 'read', message = 'Reading your materials', progress = 5, updated_at = ?
-        WHERE id = ?
+        SET status = 'generating', stage = 'read', message = 'Reading your materials',
+            progress = 5, updated_at = ?, warning = '', quality_json = '{}'
+        WHERE id = ? AND status = 'failed'
         """,
         (now(), course_id),
     )
+    if not claimed:
+        raise HTTPException(409, "This guide has already been retried or removed.")
     start(course_id)
     return {"id": course_id, "status": "generating"}
 
@@ -252,19 +265,22 @@ def get_course(course_id: str) -> dict:
         "SELECT id, name, kind FROM course_material WHERE course_id = ? ORDER BY name",
         (course_id,),
     )
-    chapters = query_all(
-        "SELECT * FROM chapter WHERE course_id = ? ORDER BY position",
-        (course_id,),
-    )
+    chapters = []
+    if course["status"] == "ready":
+        chapters = query_all(
+            "SELECT * FROM chapter WHERE course_id = ? ORDER BY position",
+            (course_id,),
+        )
     states = {
         row["chapter_id"]: row
         for row in query_all("SELECT * FROM chapter_state WHERE course_id = ?", (course_id,))
     }
     public_chapters = []
-    for index, chapter in enumerate(chapters):
+    unlocked = True
+    for chapter in chapters:
         state = states.get(chapter["id"], {})
-        previous = chapters[index - 1] if index else None
-        unlocked = previous is None or _chapter_cleared(previous, states.get(previous["id"], {}))
+        questions = load_json(chapter["questions_json"], [])
+        cleared = unlocked and _chapter_cleared(chapter, state)
         public_chapters.append(
             {
                 "id": chapter["id"],
@@ -274,20 +290,24 @@ def get_course(course_id: str) -> dict:
                 "lesson_md": chapter["lesson_md"] if unlocked else "",
                 "summary_md": chapter["summary_md"] if unlocked else "",
                 "citations": load_json(chapter["citations_json"], []) if unlocked else [],
-                "questions": _public_questions(load_json(chapter["questions_json"], []), state) if unlocked else [],
+                "questions": _public_questions(questions, state) if unlocked else [],
                 "opened": bool(state.get("opened")),
+                "has_quiz": bool(questions),
                 "quiz_correct": bool(state.get("quiz_correct")),
-                "quiz_answered": _chapter_cleared(chapter, state),
-                "note": state.get("note") or "",
+                "quiz_answered": bool(questions) and cleared,
+                "cleared": cleared,
+                "note": (state.get("note") or "") if unlocked else "",
                 "unlocked": unlocked,
             }
         )
-    done = sum(1 for chapter in public_chapters if chapter["quiz_answered"])
+        unlocked = cleared
+    answered = [q for chapter in public_chapters for q in chapter["questions"] if q["answered"]]
     return {
         "id": course["id"],
         "title": course["title"],
         "goal": course["goal"],
         "depth": course["depth"],
+        "guide_language": course["guide_language"],
         "status": course["status"],
         "stage": course["stage"],
         "message": course["message"],
@@ -297,14 +317,20 @@ def get_course(course_id: str) -> dict:
         "sample": bool(course["sample"]),
         "materials": materials,
         "chapters": public_chapters,
-        "studied": done,
+        "quality": load_json(course.get("quality_json") or "{}", {}),
+        "studied": sum(chapter["cleared"] for chapter in public_chapters),
+        "quiz_count": sum(chapter["has_quiz"] for chapter in public_chapters),
+        "quizzes_answered": sum(chapter["quiz_answered"] for chapter in public_chapters),
+        "questions_answered": len(answered),
+        "questions_correct": sum(q["correct"] for q in answered),
         "chapter_count": len(public_chapters),
     }
 
 
 @app.post("/api/courses/{course_id}/chapters/{chapter_id}/open")
 def open_chapter(course_id: str, chapter_id: str) -> dict:
-    _require_chapter(course_id, chapter_id)
+    chapter = _require_chapter(course_id, chapter_id)
+    _ensure_unlocked(course_id, chapter)
     _ensure_state(course_id, chapter_id)
     execute(
         "UPDATE chapter_state SET opened = 1 WHERE course_id = ? AND chapter_id = ?",
@@ -329,23 +355,32 @@ def submit_quiz(course_id: str, chapter_id: str, body: QuizIn) -> dict:
         if str(index) not in answered:
             target = index
             break
+    if body.question_index is not None and body.question_index != target:
+        raise HTTPException(409, "That question is no longer current. Check the latest answers.")
     if target is None:
         raise HTTPException(400, "This chapter quiz is already complete.")
     question = questions[target]
+    if body.option_id not in {option["id"] for option in question["options"]}:
+        raise HTTPException(400, "Choose one of the available options.")
     correct = body.option_id == question["correct_id"]
     answered[str(target)] = {"option_id": body.option_id, "correct": correct}
     all_done = all(str(index) in answered for index in range(len(questions)))
     all_correct = all(item.get("correct") for item in answered.values())
-    execute(
+    # A second request may have answered this question since we read the state.
+    updated = execute(
         """
         UPDATE chapter_state
         SET quiz_choice = ?, quiz_correct = ?, opened = 1
-        WHERE course_id = ? AND chapter_id = ?
+        WHERE course_id = ? AND chapter_id = ? AND quiz_choice = ?
         """,
-        (dump_json(answered), int(all_done and all_correct), course_id, chapter_id),
+        (dump_json(answered), int(all_done and all_correct), course_id, chapter_id, state["quiz_choice"]),
     )
+    if not updated:
+        raise HTTPException(409, "The quiz changed. Check the latest answers.")
     return {
         "question_index": target,
+        "kind": question.get("kind") or "recall",
+        "evidence": _evidence(question),
         "correct": correct,
         "correct_id": question["correct_id"],
         "explanation": question["explanation"],
@@ -358,18 +393,25 @@ def submit_quiz(course_id: str, chapter_id: str, body: QuizIn) -> dict:
 
 @app.put("/api/courses/{course_id}/chapters/{chapter_id}/note")
 def save_note(course_id: str, chapter_id: str, body: NoteIn) -> dict:
-    _require_chapter(course_id, chapter_id)
+    chapter = _require_chapter(course_id, chapter_id)
+    _ensure_unlocked(course_id, chapter)
     _ensure_state(course_id, chapter_id)
-    execute(
-        "UPDATE chapter_state SET note = ? WHERE course_id = ? AND chapter_id = ?",
-        (body.text[:8000], course_id, chapter_id),
+    updated = execute(
+        """
+        UPDATE chapter_state SET note = ?
+        WHERE course_id = ? AND chapter_id = ? AND (? IS NULL OR note = ? OR note = ?)
+        """,
+        (body.text, course_id, chapter_id, body.previous_text, body.previous_text, body.text),
     )
+    if not updated:
+        raise HTTPException(409, "This note changed elsewhere. Copy your draft before reloading.")
     return {"ok": True}
 
 
 @app.post("/api/courses/{course_id}/ask")
 async def ask(course_id: str, body: AskIn) -> dict:
     chapter = _require_chapter(course_id, body.chapter_id)
+    _ensure_unlocked(course_id, chapter)
     course = _require_course(course_id)
     if not settings().llm_configured:
         raise HTTPException(400, "Set LLM_API_KEY to ask questions about this chapter.")
@@ -382,11 +424,8 @@ async def ask(course_id: str, body: AskIn) -> dict:
 
 @app.delete("/api/courses/{course_id}")
 def delete_course(course_id: str) -> dict:
-    _require_course(course_id)
-    execute("DELETE FROM chapter_state WHERE course_id = ?", (course_id,))
-    execute("DELETE FROM chapter WHERE course_id = ?", (course_id,))
-    execute("DELETE FROM course_material WHERE course_id = ?", (course_id,))
-    execute("DELETE FROM course WHERE id = ?", (course_id,))
+    if not delete_guide(course_id):
+        raise HTTPException(404, "That study guide was not found.")
     return {"ok": True}
 
 
@@ -422,7 +461,8 @@ def _require_course(course_id: str) -> dict:
 
 
 def _require_chapter(course_id: str, chapter_id: str) -> dict:
-    _require_course(course_id)
+    if _require_course(course_id)["status"] != "ready":
+        raise HTTPException(409, "This guide is not ready to study.")
     chapter = query_one(
         "SELECT * FROM chapter WHERE id = ? AND course_id = ?",
         (chapter_id, course_id),
@@ -442,14 +482,18 @@ def _ensure_state(course_id: str, chapter_id: str) -> dict:
     execute(
         """
         INSERT INTO chapter_state (course_id, chapter_id, opened, quiz_choice, quiz_correct, note)
-        VALUES (?, ?, 0, '', 0, '')
+        SELECT course_id, id, 0, '', 0, '' FROM chapter WHERE course_id = ? AND id = ?
+        ON CONFLICT (course_id, chapter_id) DO NOTHING
         """,
         (course_id, chapter_id),
     )
-    return query_one(
+    row = query_one(
         "SELECT * FROM chapter_state WHERE course_id = ? AND chapter_id = ?",
         (course_id, chapter_id),
-    ) or {}
+    )
+    if not row:
+        raise HTTPException(404, "That chapter was not found.")
+    return row
 
 
 def _chapter_cleared(chapter: dict, state: dict) -> bool:
@@ -457,7 +501,7 @@ def _chapter_cleared(chapter: dict, state: dict) -> bool:
     if not questions:
         return bool(state.get("opened"))
     answered = load_json(state.get("quiz_choice") or "", {})
-    return isinstance(answered, dict) and len(answered) >= len(questions)
+    return isinstance(answered, dict) and all(str(i) in answered for i in range(len(questions)))
 
 
 def _ensure_unlocked(course_id: str, chapter: dict) -> None:
@@ -469,12 +513,19 @@ def _ensure_unlocked(course_id: str, chapter: dict) -> None:
         row["chapter_id"]: row
         for row in query_all("SELECT * FROM chapter_state WHERE course_id = ?", (course_id,))
     }
-    for index, item in enumerate(chapters):
-        if item["id"] != chapter["id"]:
-            continue
-        if index == 0 or _chapter_cleared(chapters[index - 1], states.get(chapters[index - 1]["id"], {})):
+    for item in chapters:
+        if item["id"] == chapter["id"]:
             return
-        raise HTTPException(400, "Finish the quiz on the previous chapter first.")
+        if not _chapter_cleared(item, states.get(item["id"], {})):
+            raise HTTPException(400, "Finish the previous chapter first.")
+    raise HTTPException(404, "That chapter was not found.")
+
+
+def _evidence(question: dict) -> list[dict]:
+    # Older guides store just the primary quote.
+    return question.get("evidence") or [
+        {field: question[field] for field in ("quote", "source_name", "locator")}
+    ]
 
 
 def _public_questions(questions: list[dict], state: dict) -> list[dict]:
@@ -488,6 +539,8 @@ def _public_questions(questions: list[dict], state: dict) -> list[dict]:
         public.append(
             {
                 "stem": question["stem"],
+                "kind": question.get("kind") or "recall",
+                "evidence": _evidence(question) if revealed else [],
                 "options": question["options"],
                 "hint": question.get("hint") or "",
                 "answered": revealed,

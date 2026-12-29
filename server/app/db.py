@@ -72,6 +72,18 @@ def connect(path: Path) -> None:
         );
         """
     )
+    # Migrate existing personal databases without touching completed guides.
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(course)")}
+    if "guide_language" not in columns:
+        conn.execute("ALTER TABLE course ADD COLUMN guide_language TEXT NOT NULL DEFAULT 'source'")
+    if "quality_json" not in columns:
+        conn.execute("ALTER TABLE course ADD COLUMN quality_json TEXT NOT NULL DEFAULT '{}'")
+    # This edition has one worker process. No in-memory job survives a restart.
+    conn.execute(
+        """UPDATE course SET status = 'failed', stage = 'failed', progress = 100,
+           message = 'Generation was interrupted. Retry to rebuild the guide.'
+           WHERE status = 'generating'"""
+    )
     conn.commit()
     _conn = conn
 
@@ -82,10 +94,45 @@ def _db() -> sqlite3.Connection:
     return _conn
 
 
-def execute(sql: str, params: tuple = ()) -> None:
-    with _lock:
-        _db().execute(sql, params)
-        _db().commit()
+def execute(sql: str, params: tuple = ()) -> int:
+    with _lock, _db() as conn:
+        return conn.execute(sql, params).rowcount
+
+
+def _clear_chapters(conn: sqlite3.Connection, course_id: str) -> None:
+    conn.execute("DELETE FROM chapter_state WHERE course_id = ?", (course_id,))
+    conn.execute("DELETE FROM chapter WHERE course_id = ?", (course_id,))
+
+
+def delete_guide(course_id: str) -> bool:
+    with _lock, _db() as conn:
+        _clear_chapters(conn, course_id)
+        conn.execute("DELETE FROM course_material WHERE course_id = ?", (course_id,))
+        return conn.execute("DELETE FROM course WHERE id = ?", (course_id,)).rowcount == 1
+
+
+def commit_guide(course_id: str, rows: list[tuple], *, title: str, overview: str, quality: dict, stamp: str) -> bool:
+    """Publish all validated chapters together. A deleted course must stay deleted."""
+    warning = " ".join(quality["warnings"])
+    stage = "partial" if warning else "ready"
+    message = "Guide ready with limitations" if warning else "Your study guide is ready"
+    with _lock, _db() as conn:
+        updated = conn.execute(
+            """UPDATE course SET title=?, overview=?, status='ready', stage=?, message=?,
+               progress=100, warning=?, quality_json=?, updated_at=?
+               WHERE id=? AND status='generating'""",
+            (title, overview, stage, message, warning, dump_json(quality), stamp, course_id),
+        )
+        if not updated.rowcount:
+            return False
+        _clear_chapters(conn, course_id)
+        conn.executemany(
+            """INSERT INTO chapter
+               (id, course_id, position, title, overview, lesson_md, summary_md, citations_json, questions_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            rows,
+        )
+        return True
 
 
 def query_all(sql: str, params: tuple = ()) -> list[dict]:

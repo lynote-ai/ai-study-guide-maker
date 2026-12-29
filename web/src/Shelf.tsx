@@ -7,8 +7,9 @@ export function Shelf() {
   const navigate = useNavigate();
   const [items, setItems] = useState<ShelfItem[]>([]);
   const [courses, setCourses] = useState<CourseSummary[]>([]);
-  const [configured, setConfigured] = useState(true);
+  const [configured, setConfigured] = useState(false);
   const [goal, setGoal] = useState("");
+  const [guideLanguage, setGuideLanguage] = useState("en");
   const [depth, setDepth] = useState<"guided" | "overview">("guided");
   const [link, setLink] = useState("");
   const [error, setError] = useState("");
@@ -38,9 +39,17 @@ export function Shelf() {
       await refresh();
     } catch (err) {
       setError(err instanceof ApiError || err instanceof Error ? err.message : "Something went wrong.");
+      await refresh().catch(() => undefined);
     } finally {
       setBusy("");
     }
+  }
+
+  function openSample() {
+    void run("Opening sample guide", async () => {
+      const created = await api<{ id: string }>("/api/courses/sample", { method: "POST" });
+      navigate(`/course/${created.id}`);
+    });
   }
 
   async function upload(files: FileList | File[]) {
@@ -68,7 +77,8 @@ export function Shelf() {
       {!configured && (
         <p className="banner">
           The sample guide works without a model key. To use your own materials, set{" "}
-          <code>LLM_API_KEY</code> in <code>.env</code> and start the server again.
+          <code>LLM_API_KEY</code> in <code>.env</code> and start the server again.{" "}
+          {items.length > 0 && <button className="text-link" disabled={!!busy} onClick={openSample}>Open sample guide</button>}
         </p>
       )}
       {error && <p className="banner error">{error}</p>}
@@ -130,12 +140,7 @@ export function Shelf() {
                 <button
                   className="button ghost"
                   disabled={!!busy}
-                  onClick={() =>
-                    void run("Opening sample guide", async () => {
-                      const created = await api<{ id: string }>("/api/courses/sample", { method: "POST" });
-                      navigate(`/course/${created.id}`);
-                    })
-                  }
+                  onClick={openSample}
                 >
                   Open sample guide
                 </button>
@@ -186,13 +191,24 @@ export function Shelf() {
 
         <div className="options">
           <label>
-            Goal <span>optional</span>
+            <span>Goal (optional)</span>
             <input
               value={goal}
               maxLength={400}
               placeholder="e.g. Review memory and recall for my psychology exam"
               onChange={(event) => setGoal(event.target.value)}
             />
+          </label>
+          <label>
+            Guide language
+            <select
+              value={guideLanguage}
+              onChange={(event) => setGuideLanguage(event.target.value)}
+              aria-describedby="language-note"
+            >
+              <option value="en">English</option>
+              <option value="source">Match materials</option>
+            </select>
           </label>
           <div className="depth" role="group" aria-label="Study guide depth">
             <button className={depth === "guided" ? "on" : ""} type="button" onClick={() => setDepth("guided")}>
@@ -204,16 +220,18 @@ export function Shelf() {
           </div>
         </div>
 
+        <p id="language-note">Source quotes stay in their original language so you can verify them.</p>
         <div className="generate-row">
-          <p>{busy || (items.length ? "Ready to generate your study guide." : "Add at least one source to start.")}</p>
+          <p>{busy || (!items.length ? "Add at least one source to start." :
+            configured ? "Ready to generate your study guide." : "A model key is required to generate a new guide.")}</p>
           <button
             className="button"
-            disabled={!items.length || !!busy}
+            disabled={!configured || !items.length || !!busy}
             onClick={() =>
               void run("Starting", async () => {
                 const created = await api<{ id: string }>("/api/courses", {
                   method: "POST",
-                  body: JSON.stringify({ item_ids: items.map((item) => item.id), goal, depth }),
+                  body: JSON.stringify({ item_ids: items.map((item) => item.id), goal, depth, guide_language: guideLanguage }),
                 });
                 navigate(`/course/${created.id}`);
               })
@@ -250,7 +268,7 @@ export function Shelf() {
               <li key={course.id}>
                 <button className="history-item" onClick={() => navigate(`/course/${course.id}`)}>
                   <strong>{course.title}</strong>
-                  <span>{course.status === "ready" ? "Ready to study" : course.status}</span>
+                  <span>{course.status === "ready" ? (course.stage === "partial" ? "Partial guide" : "Ready to study") : course.status}</span>
                 </button>
               </li>
             ))}

@@ -4,6 +4,7 @@
 | --- | --- |
 | [Architecture](architecture.md) | Shelf, parsers, pipeline, and what stays on Lynote |
 | [Pipeline](pipeline.md) | Read, extract, arrange, write, and the study cycle |
+| [Guide quality](guide-quality.md) · [中文说明](guide-quality.md#中文说明) | Live generation results, review criteria and offline regression checks |
 | [Configuration](configuration.md) | Environment variables, limits, and the health check |
 | [Deploy](deploy.md) | Docker, Windows, macOS, and Linux |
 | [部署（中文）](deploy.zh-CN.md) | 同一份部署说明的中文版 |

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Study Guide Maker v2.3 RC9 (preview)
+
+- Add application questions alongside recall checks. Review answers against their cited passages and attempt to replace rejected questions.
+- Check time limits, costs, score thresholds and the consistency of worked examples with summaries. Preserve readable source excerpts when a lesson cannot be verified.
+- Publish [guide quality results](docs/guide-quality.md) separately from the AI Tutor benchmark. RC9 has local regression coverage. The most recent live generation comparison covers RC7 and RC8.
+
+- Use the official Lynote logo and browser icon. The web app defaults to English and offers a source-language option. The API keeps the original behavior when no preference is supplied.
+
+- Retain short passages, sample across files and show source coverage and partial results.
+- Generate goal-directed lessons and multi-source questions, then check the drafts in a separate model call. Withhold unsupported exercises.
+- Save each guide in one transaction, recover interrupted jobs and protect quiz and note edits across tabs.
+
 - Present the existing Learning Path app as Lynote AI Study Guide Maker in both READMEs, deployment guides and the app. The built-in Memory guide uses the same three notes and chapter checks.
 - Add English and Chinese 27-second walkthroughs, a sample question with a hint and source, and a new social preview.
 - Point clone and marketplace instructions at the new repository name. The plugin and skill still use `ai-tutor`.

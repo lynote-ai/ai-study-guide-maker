@@ -5,13 +5,19 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from contextlib import AsyncExitStack
 from datetime import datetime, timezone
+from time import perf_counter
 
+from . import timing
 from .config import settings
-from .db import dump_json, execute, load_json, query_all, query_one
-from .llm import LLMError, chat_json, chat_text
-from .prompts import ARRANGE_SYSTEM, ASK_SYSTEM, EXTRACT_SYSTEM, LESSON_SYSTEM
-from .textutil import chunks, clip_spans, locate_quote
+from .db import commit_guide, dump_json, execute, load_json, query_all, query_one
+from .llm import LLMError, chat_text, generation_client
+from .planning import arrange, cover as _cover, extract
+from .prompts import ASK_SYSTEM, for_course
+from .textutil import clip_spans
+from .validation import contains_han
+from .writing import lesson, review
 
 _tasks: set[asyncio.Task] = set()
 
@@ -26,327 +32,196 @@ def new_id() -> str:
 
 def start(course_id: str) -> None:
     """Run the pipeline off the request. Sync routes execute on a worker thread."""
+    enqueued = perf_counter()
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        threading.Thread(target=lambda: asyncio.run(_run(course_id)), daemon=True).start()
+        threading.Thread(
+            target=lambda: asyncio.run(_run(course_id, enqueued)), daemon=True
+        ).start()
         return
-    task = loop.create_task(_run(course_id))
+    task = loop.create_task(_run(course_id, enqueued))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
 
 
-def _touch(course_id: str, **fields) -> None:
+def _touch(course_id: str, **fields) -> bool:
     assignments = ", ".join(f"{key} = ?" for key in fields)
     values = list(fields.values()) + [now(), course_id]
-    execute(f"UPDATE course SET {assignments}, updated_at = ? WHERE id = ?", tuple(values))
-
-
-async def _run(course_id: str) -> None:
-    cfg = settings()
-    try:
-        if not cfg.llm_configured:
-            raise LLMError("Set LLM_API_KEY to generate a study guide from your own files.")
-        materials = query_all(
-            "SELECT * FROM course_material WHERE course_id = ? ORDER BY name",
-            (course_id,),
+    return bool(
+        execute(
+            f"UPDATE course SET {assignments}, updated_at = ? WHERE id = ? AND status = 'generating'",
+            tuple(values),
         )
+    )
+
+
+def _materials(course_id: str, quality: dict) -> tuple[list[dict], dict]:
+    materials = query_all(
+        "SELECT id, name, spans_json FROM course_material WHERE course_id = ? ORDER BY name, rowid",
+        (course_id,),
+    )
+    spans = []
+    counts = {}
+    for material in materials:
+        name = material["name"]
+        items = load_json(material["spans_json"], [])
+        counts[material["id"]] = {
+            "name": name,
+            "spans": len(items),
+            "selected": 0,
+            "points": 0,
+        }
+        for item in items:
+            if item.get("warning"):
+                quality["warnings"].append(f"{name}: {item['warning']}")
+            spans.append(
+                {
+                    "material_name": name,
+                    "material_id": material["id"],
+                    "locator": item.get("locator") or "source",
+                    "text": item.get("text") or "",
+                }
+            )
+    selected, warning = clip_spans(spans)
+    if warning:
+        quality["warnings"].append(warning)
+    for i, span in enumerate(selected, 1):
+        span["id"] = f"s{i}"
+        counts[span["material_id"]]["selected"] += 1
+    quality["sources"] = list(counts.values())
+    return selected, counts
+
+
+def _rows(course_id, chapters, drafts):
+    return [
+        (
+            new_id(),
+            course_id,
+            index,
+            chapter["title"],
+            chapter["overview"],
+            draft["lesson_md"],
+            draft["summary_md"],
+            dump_json(draft["citations"]),
+            dump_json(draft["questions"]),
+        )
+        for index, (chapter, draft) in enumerate(zip(chapters, drafts, strict=True), 1)
+    ]
+
+
+async def _run(course_id: str, enqueued: float | None = None) -> None:
+    cfg = settings()
+    trace = timing.GenerationTiming(enqueued)
+    token = timing.active.set(trace)
+    quality = {"sources": [], "warnings": [], "degraded_chapters": []}
+    warnings = quality["warnings"]
+    resources = AsyncExitStack()
+    try:
         course = query_one("SELECT * FROM course WHERE id = ?", (course_id,))
-        if course is None:
+        if course is None or course["status"] != "generating":
             return
-        spans = []
-        for material in materials:
-            for span in load_json(material["spans_json"], []):
-                spans.append(
-                    {
-                        "material_name": material["name"],
-                        "locator": span.get("locator") or "source",
-                        "text": span.get("text") or "",
-                    }
-                )
-        _touch(course_id, status="generating", stage="read", message="Reading your materials", progress=8)
-        spans, warning = clip_spans(spans)
-        if warning:
-            _touch(course_id, warning=warning)
+        if not cfg.llm_configured:
+            raise LLMError(
+                "Set LLM_API_KEY to generate a study guide from your own files."
+            )
+        _touch(course_id, stage="read", message="Reading your materials", progress=8)
+        with trace.stage("read"):
+            spans, counts = _materials(course_id, quality)
         if not spans:
             raise LLMError("No readable text was found in these materials.")
-
-        numbered = []
-        for index, span in enumerate(spans, start=1):
-            numbered.append({**span, "id": f"s{index}"})
-        _touch(course_id, stage="extract", message="Extracting concepts that the sources support", progress=22)
-        points = await _extract(cfg, numbered)
-        if len(points) < 2:
-            raise LLMError(
-                "Not enough learnable content was grounded in the sources. "
-                "Try a file with clearer prose, or a smaller excerpt."
-            )
-        points = points[:40]
-        for index, point in enumerate(points, start=1):
-            point["pid"] = f"p{index}"
-
-        _touch(course_id, stage="arrange", message="Arranging the concepts into chapters", progress=48)
-        arranged = await _arrange(cfg, course, points)
-        chapters = _cover(arranged, points)
         _touch(
             course_id,
-            title=arranged.get("title") or course["title"],
-            overview=arranged.get("overview") or "",
-            stage="write",
-            message="Writing the first chapter",
-            progress=58,
+            stage="extract",
+            message="Checking source passages against your goal",
+            progress=20,
         )
-        execute("DELETE FROM chapter WHERE course_id = ?", (course_id,))
-        total = len(chapters)
-        for index, chapter in enumerate(chapters, start=1):
-            _touch(
+        with trace.stage("extract"):
+            await resources.enter_async_context(generation_client(cfg))
+            points = await extract(cfg, spans, course["goal"], warnings)
+        for i, point in enumerate(points, 1):
+            point["pid"] = f"p{i}"
+            counts[point["material_id"]]["points"] += 1
+        for source in counts.values():
+            if not source["points"]:
+                warnings.append(
+                    f"No verified points from {source['name']} were included."
+                )
+        if len(points) < 2:
+            raise LLMError(
+                f"Only {len(points)} verified point(s) remained. A guide needs at least two. "
+                "Check the extracted text and source warnings."
+            )
+        if not _touch(
+            course_id,
+            stage="arrange",
+            message="Grouping related facts and exceptions",
+            progress=43,
+            quality_json=dump_json(quality),
+        ):
+            return
+        with trace.stage("arrange"):
+            plan = await arrange(cfg, course, points)
+            chapters = _cover(plan, points, warnings)
+        if course.get("guide_language") == "en":
+            # Automatic group titles may be extracted labels in the source language.
+            for i, item in enumerate([plan, *chapters]):
+                if contains_han(item["title"]):
+                    item["title"] = f"Chapter {i}" if i else "Study guide"
+                if contains_han(item["overview"]):
+                    item["overview"] = ""
+        drafts = []
+        for i, chapter in enumerate(chapters, 1):
+            if not _touch(
                 course_id,
-                message=f"Writing chapter {index} of {total}: {chapter['title']}",
-                progress=58 + int(36 * (index - 1) / max(total, 1)),
-            )
-            written = await _lesson(cfg, course, chapter)
-            chapter_id = new_id()
-            execute(
-                """
-                INSERT INTO chapter
-                (id, course_id, position, title, overview, lesson_md, summary_md, citations_json, questions_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    chapter_id,
-                    course_id,
-                    index,
-                    chapter["title"],
-                    chapter["overview"],
-                    written["lesson_md"],
-                    written["summary_md"],
-                    dump_json(written["citations"]),
-                    dump_json(written["questions"]),
-                ),
-            )
-        _touch(course_id, status="ready", stage="ready", message="Your study guide is ready", progress=100)
-    except Exception as exc:  # surface a short message; never the key or the request payload
-        message = str(exc).strip() or "Generation failed."
-        if len(message) > 400:
-            message = message[:400]
-        _touch(course_id, status="failed", stage="failed", message=message, progress=100)
-
-
-async def _extract(cfg, spans: list[dict]) -> list[dict]:
-    points = []
-    seen_quotes = set()
-    for batch in chunks(spans)[:8]:
-        user = _span_block(batch)
-        try:
-            payload = await chat_json(cfg, EXTRACT_SYSTEM, user, max_tokens=2200)
-        except LLMError:
-            continue
-        for item in payload.get("points") or []:
-            if not isinstance(item, dict):
-                continue
-            quote = str(item.get("quote") or "").strip()
-            span = locate_quote(quote, batch)
-            if span is None:
-                continue
-            folded = " ".join(quote.split())
-            if folded in seen_quotes:
-                continue
-            seen_quotes.add(folded)
-            importance = item.get("importance")
-            if importance not in {"core", "supporting", "supplementary"}:
-                importance = "supporting"
-            points.append(
-                {
-                    "name": _clip(item.get("name") or "Concept", 160),
-                    "statement": _clip(item.get("statement") or quote, 600),
-                    "quote": quote,
-                    "importance": importance,
-                    "source_name": span["material_name"],
-                    "locator": span["locator"],
-                }
-            )
-    rank = {"core": 0, "supporting": 1, "supplementary": 2}
-    points.sort(key=lambda point: rank.get(point["importance"], 1))
-    return points
-
-
-async def _arrange(cfg, course: dict, points: list[dict]) -> dict:
-    lines = [
-        f"Learner goal: {course['goal'] or 'Learn the material in a clear order.'}",
-        f"Depth: {course['depth']}",
-        "",
-    ]
-    for point in points:
-        lines.append(
-            f"{point['pid']} | {point['importance']} | {point['name']} | {point['statement']}"
+                stage="write",
+                message=f"Writing chapter {i} of {len(chapters)}",
+                progress=50 + int(35 * (i - 1) / len(chapters)),
+            ):
+                return
+            with trace.stage("write"):
+                drafts.append(await lesson(cfg, course, chapter))
+        if not _touch(
+            course_id,
+            stage="write",
+            progress=90,
+            message="Checking answers and source support",
+        ):
+            return
+        with trace.stage("review"):
+            await review(cfg, course, plan, chapters, drafts, quality)
+        quality["timing"] = trace.snapshot()
+        commit_guide(
+            course_id,
+            _rows(course_id, chapters, drafts),
+            title=plan["title"],
+            overview=plan["overview"],
+            quality=quality,
+            stamp=now(),
         )
-    try:
-        payload = await chat_json(cfg, ARRANGE_SYSTEM, "\n".join(lines), max_tokens=1800)
-    except LLMError:
-        payload = {}
-    title = _clip(payload.get("title") or course["title"] or "Study guide", 180)
-    overview = _clip(payload.get("overview") or "", 500)
-    return {"title": title, "overview": overview, "chapters": payload.get("chapters") or []}
-
-
-def _cover(arranged: dict, points: list[dict]) -> list[dict]:
-    by_id = {point["pid"]: point for point in points}
-    used = set()
-    chapters = []
-    for raw in arranged.get("chapters") or []:
-        if not isinstance(raw, dict):
-            continue
-        ids = [pid for pid in raw.get("point_ids") or [] if pid in by_id and pid not in used]
-        if not ids:
-            continue
-        used.update(ids)
-        chapters.append(
-            {
-                "title": _clip(raw.get("title") or "Chapter", 160),
-                "overview": _clip(raw.get("overview") or "", 400),
-                "points": [by_id[pid] for pid in ids],
-            }
+    except (Exception, asyncio.CancelledError) as exc:
+        quality["timing"] = trace.snapshot()
+        # Only our own error messages are safe to display. Never expose provider bodies.
+        if isinstance(exc, LLMError):
+            message = str(exc)
+        elif trace.total["unknown"]:
+            message = "Generation was interrupted. Check provider usage before retrying."
+        else:
+            message = "Generation was interrupted. Please retry."
+        _touch(
+            course_id,
+            status="failed",
+            stage="failed",
+            message=message[:400],
+            progress=100,
+            quality_json=dump_json(quality),
+            warning=" ".join(warnings),
         )
-    leftovers = [point for point in points if point["pid"] not in used]
-    if leftovers:
-        chapters.append(
-            {
-                "title": "Further concepts",
-                "overview": "Concepts from the sources that the first arrangement did not place.",
-                "points": leftovers,
-            }
-        )
-    if not chapters:
-        for offset in range(0, len(points), 4):
-            group = points[offset : offset + 4]
-            chapters.append(
-                {
-                    "title": group[0]["name"],
-                    "overview": group[0]["statement"],
-                    "points": group,
-                }
-            )
-    return chapters[:8]
-
-
-async def _lesson(cfg, course: dict, chapter: dict) -> dict:
-    depth = (
-        "Write a fuller lesson of about 450 to 700 words."
-        if course.get("depth") == "guided"
-        else "Write a short overview of about 180 to 280 words."
-    )
-    lines = [
-        f"Course: {course.get('title') or 'Learning path'}",
-        f"Goal: {course.get('goal') or ''}",
-        f"Chapter: {chapter['title']}",
-        f"Chapter overview: {chapter['overview']}",
-        depth,
-        "",
-        "Points:",
-    ]
-    for point in chapter["points"]:
-        lines.append(
-            "\n".join(
-                [
-                    f"Name: {point['name']}",
-                    f"Statement: {point['statement']}",
-                    f"Source: {point['source_name']} ({point['locator']})",
-                    f"Quote: {point['quote']}",
-                ]
-            )
-        )
-    citations = [
-        {"quote": point["quote"], "source_name": point["source_name"], "locator": point["locator"]}
-        for point in chapter["points"]
-    ]
-    try:
-        payload = await chat_json(cfg, LESSON_SYSTEM, "\n\n".join(lines), max_tokens=3200)
-        lesson = str(payload.get("lesson_md") or "").strip()
-        summary = str(payload.get("summary_md") or "").strip()
-        questions = _questions(payload.get("questions") or [], chapter["points"])
-        if lesson and summary:
-            return {
-                "lesson_md": lesson,
-                "summary_md": summary,
-                "citations": citations,
-                "questions": questions,
-            }
-    except LLMError:
-        pass
-    return {
-        "lesson_md": _fallback_lesson(chapter),
-        "summary_md": _fallback_summary(chapter),
-        "citations": citations,
-        "questions": [],
-    }
-
-
-def _questions(raw_questions, points: list[dict]) -> list[dict]:
-    spans = [{"text": point["quote"], "source_name": point["source_name"], "locator": point["locator"]} for point in points]
-    ready = []
-    for item in raw_questions:
-        if not isinstance(item, dict) or len(ready) >= 4:
-            continue
-        span = locate_quote(str(item.get("quote") or ""), spans)
-        options = []
-        for option in item.get("options") or []:
-            if isinstance(option, dict) and option.get("id") and option.get("text"):
-                options.append({"id": str(option["id"]), "text": _clip(option["text"], 300)})
-        correct = str(item.get("correct_id") or "")
-        if span is None or len(options) < 2 or correct not in {option["id"] for option in options}:
-            continue
-        ready.append(
-            {
-                "stem": _clip(item.get("stem") or "Check the source.", 500),
-                "options": options[:4],
-                "correct_id": correct,
-                "explanation": _clip(item.get("explanation") or "", 800),
-                "hint": _clip(item.get("hint") or "", 300),
-                "quote": str(item.get("quote") or "").strip(),
-                "source_name": span["source_name"],
-                "locator": span["locator"],
-            }
-        )
-    return ready
-
-
-def _fallback_lesson(chapter: dict) -> str:
-    lines = [chapter["overview"], ""]
-    for point in chapter["points"]:
-        lines.extend(
-            [
-                f"## {point['name']}",
-                "",
-                point["statement"],
-                "",
-                f"> {point['quote']}",
-                "",
-                f"— {point['source_name']}, {point['locator']}",
-                "",
-            ]
-        )
-    return "\n".join(lines).strip()
-
-
-def _fallback_summary(chapter: dict) -> str:
-    bits = [point["statement"] for point in chapter["points"][:4]]
-    return " ".join(bits)
-
-
-def _span_block(spans: list[dict]) -> str:
-    blocks = []
-    for span in spans:
-        blocks.append(
-            f"[{span['id']} | {span['material_name']} | {span['locator']}]\n{span['text']}"
-        )
-    return "\n\n".join(blocks)
-
-
-def _clip(value, limit: int) -> str:
-    text = " ".join(str(value or "").split())
-    if len(text) <= limit:
-        return text
-    return text[: limit - 1].rstrip() + "…"
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+    finally:
+        timing.active.reset(token)
+        await resources.aclose()
 
 
 async def answer_question(course: dict, chapter: dict, question: str) -> str:
@@ -361,6 +236,23 @@ async def answer_question(course: dict, chapter: dict, question: str) -> str:
         "Source quotes:",
     ]
     for citation in citations:
-        lines.append(f"- {citation.get('source_name')} ({citation.get('locator')}): {citation.get('quote')}")
+        lines.append(
+            f"- {citation.get('source_name')} ({citation.get('locator')}): {citation.get('quote')}"
+        )
     lines.extend(["", f"Learner question: {question.strip()}"])
-    return await chat_text(cfg, ASK_SYSTEM, "\n".join(lines), max_tokens=700, json_mode=False)
+    reply = await chat_text(
+        cfg,
+        for_course(ASK_SYSTEM, course),
+        "\n".join(lines),
+        max_tokens=700,
+        json_mode=False,
+    )
+    if course.get("guide_language") == "en":
+        prose = reply
+        for citation in citations:
+            for field in ("quote", "source_name", "locator"):
+                if citation.get(field):
+                    prose = prose.replace(citation[field], "")
+        if contains_han(prose):
+            raise LLMError("The response was not in English. Please try again.")
+    return reply
