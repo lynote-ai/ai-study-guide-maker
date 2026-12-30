@@ -56,6 +56,29 @@ class ConfigurationError(LLMError):
     """Permanent provider configuration failures should stop the whole job."""
 
 
+def _model_url(settings: Settings, path: str) -> str:
+    """Never place a bearer token on a remote cleartext connection."""
+    try:
+        endpoint = httpx.URL(settings.base_url)
+    except (httpx.InvalidURL, ValueError):
+        raise ConfigurationError("Invalid model endpoint.") from None
+    local = endpoint.host in {"localhost", "127.0.0.1", "::1"}
+    if not endpoint.host or endpoint.userinfo or endpoint.query or endpoint.fragment:
+        raise ConfigurationError("Use a model base URL without credentials, query or fragment.")
+    if endpoint.scheme != "https" and not (endpoint.scheme == "http" and local):
+        raise ConfigurationError("Use HTTPS for remote model endpoints.")
+    return f"{settings.base_url.rstrip('/')}/{path}"
+
+
+def _checked_text(text: str, settings: Settings) -> str:
+    # Local servers sometimes require a one-character placeholder. Avoid
+    # matching that placeholder inside every word in a normal reply.
+    key = settings.api_key
+    if key and (text.strip() == key or (len(key) >= 8 and key in text) or f"Bearer {key}" in text):
+        raise LLMError("The model response contained credentials and was withheld.")
+    return text
+
+
 def parse_json_object(raw: str) -> dict:
     text = (raw or "").strip()
     if text.startswith("```"):
@@ -141,7 +164,7 @@ async def chat_text(
     }
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
-    url = f"{settings.base_url}/chat/completions"
+    url = _model_url(settings, "chat/completions")
     headers = {"Authorization": f"Bearer {settings.api_key}"}
     try:
         async with _chat_client(settings) as client:
@@ -180,13 +203,13 @@ async def chat_text(
         content = "".join(part["text"] for part in content)
     if not isinstance(content, str) or not content.strip():
         raise LLMError("The model returned an empty response.")
-    return content
+    return _checked_text(content, settings)
 
 
 async def transcribe(settings: Settings, filename: str, data: bytes, content_type: str) -> str:
     if not settings.api_key:
         raise LLMError("Set LLM_API_KEY to transcribe audio or video.")
-    url = f"{settings.base_url}/audio/transcriptions"
+    url = _model_url(settings, "audio/transcriptions")
     headers = {"Authorization": f"Bearer {settings.api_key}"}
     files = {"file": (filename or "audio.mp3", data, content_type or "application/octet-stream")}
     form = {"model": settings.transcribe_model}
@@ -207,7 +230,7 @@ async def transcribe(settings: Settings, filename: str, data: bytes, content_typ
     text = body.get("text") if isinstance(body, dict) else ""
     if not text or not str(text).strip():
         raise LLMError("The transcription was empty.")
-    return str(text)
+    return _checked_text(str(text), settings)
 
 
 def _public_http_error(status: int) -> str:

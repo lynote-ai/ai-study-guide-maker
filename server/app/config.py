@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -40,8 +40,8 @@ def load_dotenv() -> None:
 
 @dataclass(frozen=True)
 class Settings:
-    api_key: str
-    base_url: str
+    api_key: str = field(repr=False)
+    base_url: str = field(repr=False)
     model: str
     transcribe_model: str
     data_dir: Path

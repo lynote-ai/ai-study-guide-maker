@@ -149,19 +149,43 @@ def count(usage: dict, spend: Spend, model: str, used: dict, calls: int = 1) -> 
     spend.add(used.get("cost"))
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # urllib raises HTTPError without submitting the key or body again.
+
+
 def request(method: str, url: str, api_key: str, payload: dict | None = None, timeout: int = 180):
+    try:
+        endpoint = urllib.parse.urlsplit(url)
+        host = endpoint.hostname
+    except ValueError:
+        raise BenchError("invalid model endpoint") from None
+    local = host in {"localhost", "127.0.0.1", "::1"}
+    if not host or endpoint.username is not None or endpoint.fragment:
+        raise BenchError("invalid model endpoint")
+    if endpoint.scheme != "https" and not (endpoint.scheme == "http" and local):
+        raise BenchError("use HTTPS for remote model endpoints")
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + api_key}
-    with urllib.request.urlopen(urllib.request.Request(url, data=data, method=method, headers=headers), timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8") or "null")
+    req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
+    req.add_unredirected_header("Authorization", "Bearer " + api_key)
+    with urllib.request.build_opener(_NoRedirect()).open(req, timeout=timeout) as response:
+        result = json.loads(response.read().decode("utf-8") or "null")
+    # Provider replies, batch metadata and IDs can reach raw.jsonl or progress.log.
+    if api_key and json.dumps(api_key)[1:-1] in json.dumps(result):
+        raise BenchError("provider response withheld because it contained the API key")
+    return result
 
 
 def http_error(error: urllib.error.HTTPError) -> str:
-    try:
-        detail = str((json.loads(error.read().decode("utf-8")).get("error") or {}).get("message", ""))
-    except (ValueError, AttributeError, OSError):
-        detail = ""
-    return f"HTTP {error.code}" + (f": {detail[:160]}" if detail else "")
+    # Check the retry signal locally. Never persist the provider's error text.
+    if error.code == 403:
+        try:
+            detail = (json.loads(error.read(65536)).get("error") or {}).get("message", "")
+        except (ValueError, AttributeError, OSError):
+            detail = ""
+        if isinstance(detail, str) and "limit" in detail.lower():
+            return "HTTP 403 (limit)"
+    return f"HTTP {error.code}"
 
 
 def reply_text(body: dict) -> str:
@@ -176,7 +200,7 @@ def key_status(base_url: str, api_key: str) -> str:
     """Spend and limit of the key, never the key itself."""
     try:
         data = request("GET", base_url.rstrip("/") + "/key", api_key).get("data") or {}
-    except (urllib.error.URLError, TimeoutError, ValueError, AttributeError) as error:
+    except (urllib.error.URLError, TimeoutError, ValueError, AttributeError, BenchError) as error:
         return f"key status unavailable ({type(error).__name__})"
     limit = data.get("limit")
     remaining = data.get("limit_remaining")
@@ -234,9 +258,10 @@ def batch_client(base_url: str, api_key: str, max_tokens: int, usage: dict, spen
                 break
             except urllib.error.HTTPError as error:
                 # 429: too many batches at once. 402 or 403 "Key limit": other batches still hold the credit their estimate reserved.
-                held = error.code == 402 or (error.code == 403 and "limit" in http_error(error).lower())
+                message = http_error(error)
+                held = error.code == 402 or (error.code == 403 and "limit" in message)
                 if not (held or error.code == 429) or time.time() > give_up:
-                    raise BenchError("batch not accepted, " + http_error(error)) from None
+                    raise BenchError("batch not accepted, " + message) from None
                 log(f"{model}: batch not accepted yet (HTTP {error.code}), trying again in 2 minutes")
                 time.sleep(120)
             except (urllib.error.URLError, TimeoutError) as error:
@@ -279,17 +304,17 @@ def batch_client(base_url: str, api_key: str, max_tokens: int, usage: dict, spen
             try:
                 response = row.get("response")
                 if row.get("error") or not response:
-                    raise BenchError("batch row error: " + str((row.get("error") or {}).get("message", "no response"))[:160])
+                    raise BenchError("batch row error")
                 if response.get("status_code") != 200:
-                    raise BenchError(f"batch row HTTP {response.get('status_code')}")
+                    status = response.get("status_code")
+                    raise BenchError(f"batch row HTTP {status}" if isinstance(status, int) else "batch row error")
                 replies[custom_id] = reply_text(response["body"])
             except BenchError as error:
                 replies[custom_id] = error
             except (KeyError, IndexError, TypeError, AttributeError):
                 replies[custom_id] = BenchError("batch row unreadable")
         if batch["status"] != "completed" and not replies:
-            reason = str((batch.get("error") or {}).get("message", ""))
-            raise BenchError(f"batch {batch['status']}" + (f": {reason[:160]}" if reason else ""))
+            raise BenchError(f"batch {batch['status']}")
         return replies
 
     return submit

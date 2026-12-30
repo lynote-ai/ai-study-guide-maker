@@ -113,8 +113,33 @@ def parse_upload(name: str, data: bytes) -> list[dict]:
     return _finalize(spans)
 
 
+_CREDENTIAL_PARAMS = {
+    "apikey", "key", "token", "accesstoken", "refreshtoken", "idtoken", "authtoken",
+    "authorization", "auth", "bearer", "password", "clientsecret", "secret", "signature", "sig",
+    "xamzsignature", "xamzcredential", "xamzsecuritytoken", "xgoogsignature", "xgoogcredential",
+}
+
+
+def _public_location(url: str) -> str:
+    """Reject credentials before fetching a source or using its name in model input."""
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+    except ValueError:
+        raise ParseError("Paste a public web link.") from None
+    if parsed.scheme not in {"http", "https"} or not host:
+        raise ParseError("Paste an http or https link.")
+    fields = parse_qs(parsed.query, keep_blank_values=True)
+    if parsed.username is not None or any(
+        re.sub(r"[-_.]", "", name.casefold()) in _CREDENTIAL_PARAMS for name in fields
+    ):
+        raise ParseError("Use a public link without credentials or signed parameters.")
+    return host
+
+
 def parse_url(url: str) -> tuple[str, list[dict]]:
-    cleaned = (url or "").strip()
+    cleaned = (url or "").strip().partition("#")[0]
+    host = _public_location(cleaned)
     video_id = youtube_id(cleaned)
     if video_id:
         text = _youtube_text(video_id)
@@ -122,9 +147,12 @@ def parse_url(url: str) -> tuple[str, list[dict]]:
         spans = _plain(text, locator_prefix="caption")
         return title, _finalize(spans)
     _reject_private_url(cleaned)
-    title, html = _fetch_html(cleaned)
+    try:
+        title, html = _fetch_html(cleaned)
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        raise ParseError("The public page could not be loaded.") from None
     spans = _html(html, locator_prefix="section")
-    return title or cleaned, _finalize(spans)
+    return title or host, _finalize(spans)
 
 
 def youtube_id(url: str) -> str | None:
@@ -273,10 +301,7 @@ def _html(html: str, locator_prefix: str) -> list[dict]:
 
 
 def _reject_private_url(url: str) -> None:
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ParseError("Paste an http or https link.")
-    _reject_host(parsed.hostname)
+    _reject_host(_public_location(url))
 
 
 def _reject_host(hostname: str) -> None:

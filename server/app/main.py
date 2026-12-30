@@ -127,7 +127,7 @@ def add_link(body: LinkIn) -> dict:
         name, spans = parse_url(body.url)
     except ParseError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return _insert_shelf(name or body.url, "link", spans)
+    return _insert_shelf(name or "Web page", "link", spans)
 
 
 @app.delete("/api/shelf/{item_id}")

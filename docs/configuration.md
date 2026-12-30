@@ -7,7 +7,7 @@ Copy `.env.example` to `.env` in the repository root. The server reads that file
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `LLM_API_KEY` | For your own files | Sent only to `LLM_BASE_URL`. Leave it empty to run the sample guide. |
-| `LLM_BASE_URL` | No | OpenAI-compatible root. The app calls `{LLM_BASE_URL}/chat/completions`. Default `https://api.openai.com/v1`. Do not include `/chat/completions` in this value. |
+| `LLM_BASE_URL` | No | OpenAI-compatible root. The app calls `{LLM_BASE_URL}/chat/completions`. Default `https://api.openai.com/v1`. Do not include `/chat/completions` in this value. Use trusted HTTPS endpoints without credentials, query parameters or fragments. Plain HTTP is limited to `localhost`, `127.0.0.1` and `[::1]`. The same transport rule applies to benchmark calls. |
 | `LLM_MODEL` | No | Chat model for extraction, planning, lessons, review and Ask. Default `gpt-4o-mini`. |
 | `LLM_TRANSCRIBE_MODEL` | No | Model for `POST {base}/audio/transcriptions` when you upload audio or video. Default `whisper-1`. |
 | `DATA_DIR` | No | Directory for `learning-path.db`. A relative path is resolved from the process working directory. Default `./data`. Docker Compose sets this to `/app/data` and mounts the host `./data` directory there. |
@@ -34,6 +34,6 @@ Budget for extraction, one outline, one draft per chapter and a final review per
 
 - Do not commit `.env`.
 - A key already exported in the shell overrides `.env`. An empty exported `LLM_API_KEY` hides the file.
-- The link fetcher allows `http` and `https` only, and it refuses loopback, private, link-local, and reserved addresses before the request.
+- The link fetcher allows `http` and `https` only, and it refuses loopback, private, link-local, and reserved addresses before the request. Use public URLs without credentials or signed parameters. A page without a title is listed by hostname.
 - Quiz answers, explanations, and later chapter lessons are omitted until the learner has reached them.
 - `GET /api/health` reports `llm_configured` and does not echo the key.

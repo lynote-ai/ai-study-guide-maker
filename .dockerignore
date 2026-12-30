@@ -7,3 +7,15 @@ data
 web/dist
 server/app/static
 .env
+.env.*
+**/.env
+**/.env.*
+**/.npmrc
+**/.pypirc
+**/.netrc
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/key.txt
+**/credentials.json
